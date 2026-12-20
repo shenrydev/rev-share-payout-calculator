@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Nothing on this page may contact any server. The browser enforces this. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Rev Share and Payout Calculator</title>
+    <meta
+      name="description"
+      content="Model a revenue share deal, compare it with a new one, and work out payouts for every partner. Runs entirely in your browser. No signup, no tracking."
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script src="guard.js"></script>
+  </head>
+  <body>
+    <p class="framed-note">
+      This tool only runs on its own page.
+      <a href="https://shenrydev.github.io/rev-share-payout-calculator/" target="_top" rel="noopener">Open the Rev Share and Payout Calculator</a>.
+    </p>
+    <noscript><p class="noscript-note">This calculator needs JavaScript. All of it runs in your browser.</p></noscript>
+    <main>
+      <header>
+        <p class="eyebrow">Open source GTM tool</p>
+        <h1>Rev Share and Payout Calculator</h1>
+        <p class="lede">
+          Model a revenue share deal with a partner, affiliate, creator, or publisher. See what
+          they earn and what you keep, test a new deal against the current one, and work out
+          payouts for every partner from a CSV.
+        </p>
+        <p class="privacy">
+          <span class="dot" aria-hidden="true"></span>
+          Runs entirely in your browser. Nothing you type or upload leaves this page.
+        </p>
+      </header>
+
+      <div class="layout">
+        <form id="inputs" novalidate>
+          <fieldset>
+            <legend>1. Revenue</legend>
+            <div class="field">
+              <label for="gross">Partner's gross revenue per month ($)</label>
+              <input id="gross" type="text" inputmode="decimal" autocomplete="off" value="40000" />
+              <p class="help">The revenue this partner drove, before any fees or refunds.</p>
+              <p class="error" id="gross-error" role="alert" hidden></p>
+            </div>
+          </fieldset>
+          <div id="deal-current"></div>
+        </form>
+
+        <section id="results" class="results" aria-labelledby="results-title" aria-live="polite">
+          <h2 id="results-title">Results</h2>
+          <p class="headline-label">Partner payout per month</p>
+          <p class="headline" id="payout">$0</p>
+          <p class="help" id="adjustment" hidden></p>
+          <dl class="stats">
+            <div>
+              <dt>Net revenue after deductions</dt>
+              <dd id="net">$0</dd>
+            </div>
+            <div>
+              <dt>You keep</dt>
+              <dd id="keep">$0</dd>
+            </div>
+            <div>
+              <dt>Effective rate on gross</dt>
+              <dd id="effective">0%</dd>
+            </div>
+            <div>
+              <dt id="paid-label">Paid this month</dt>
+              <dd id="paid">$0</dd>
+            </div>
+          </dl>
+          <div id="bands" hidden>
+            <h3>Tier breakdown</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Tier</th>
+                    <th>Rate</th>
+                    <th>Revenue in tier</th>
+                    <th>Payout</th>
+                  </tr>
+                </thead>
+                <tbody id="band-rows"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="actions">
+            <button type="button" id="copy" class="button">Copy summary</button>
+            <span id="copy-status" class="help" role="status"></span>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel" aria-labelledby="compare-title">
+        <h2 id="compare-title">2. Compare with a proposed deal</h2>
+        <div class="check">
+          <input id="compare-on" type="checkbox" />
+          <label for="compare-on">Test a new deal against the current one</label>
+          <p class="help">
+            See how the payout changes at today's revenue, and how much revenue the new deal needs
+            for each side to be no worse off.
+          </p>
+        </div>
+        <div id="compare" class="layout" hidden>
+          <form id="proposed-inputs" novalidate>
+            <div id="deal-proposed"></div>
+          </form>
+          <div id="compare-results" class="results" aria-live="polite">
+            <h3>Current versus proposed</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Per month</th>
+                    <th>Current</th>
+                    <th>Proposed</th>
+                    <th>Change</th>
+                  </tr>
+                </thead>
+                <tbody id="compare-rows"></tbody>
+              </table>
+            </div>
+            <h3 class="spaced">Break-even</h3>
+            <p id="break-you"></p>
+            <p id="break-partner"></p>
+            <p class="help">
+              Break-even assumes nothing changes except the partner's gross revenue.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="batch-title">
+        <h2 id="batch-title">3. Payouts for every partner</h2>
+        <p class="help">
+          Upload a CSV with one row per partner and a revenue column. Each partner's payout is
+          worked out under the deal above.
+        </p>
+        <label id="drop" class="drop" for="file">
+          <span class="drop-title">Drop a CSV here, or click to choose one</span>
+          <span class="help">Up to 20 MB and 50,000 partners.</span>
+        </label>
+        <input id="file" class="offscreen" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
+        <div class="actions">
+          <button type="button" id="sample" class="button">Try it with sample data</button>
+          <span id="file-status" class="help" role="status"></span>
+        </div>
+        <p id="file-error" class="error" role="alert" hidden></p>
+
+        <div id="batch" hidden>
+          <div class="columns">
+            <div class="field">
+              <label for="col-partner">Partner name column</label>
+              <select id="col-partner"></select>
+            </div>
+            <div class="field">
+              <label for="col-revenue">Gross revenue column</label>
+              <select id="col-revenue"></select>
+            </div>
+          </div>
+          <dl class="stats stats-wide">
+            <div>
+              <dt>Partners</dt>
+              <dd id="batch-partners">0</dd>
+            </div>
+            <div>
+              <dt>Gross revenue</dt>
+              <dd id="batch-gross">$0</dd>
+            </div>
+            <div>
+              <dt>Total payout</dt>
+              <dd id="batch-payout">$0</dd>
+            </div>
+            <div>
+              <dt>You keep</dt>
+              <dd id="batch-keep">$0</dd>
+            </div>
+          </dl>
+          <p id="batch-note" class="help"></p>
+          <div class="actions">
+            <button type="button" id="export" class="button">Download payouts as CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr id="batch-head"></tr>
+              </thead>
+              <tbody id="batch-rows"></tbody>
+            </table>
+          </div>
+          <button type="button" id="more" class="button" hidden>Show more partners</button>
+        </div>
+      </section>
+
+      <footer>
+        <p>
+          This is a planning tool, not accounting or tax advice. Want partner payouts running
+          from your real revenue data?
+          <a href="https://seankhenry.com/?intent=project#contact" rel="noopener">Talk to Sean Henry</a>.
+        </p>
+        <p>
+          <a href="https://github.com/shenrydev/rev-share-payout-calculator" rel="noopener">Source on GitHub</a>
+          · MIT license · No cookies, no analytics
+        </p>
+      </footer>
+    </main>
+
+    <script src="csv.js"></script>
+    <script src="payout.js"></script>
+    <script src="sample.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

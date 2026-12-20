@@ -1,0 +1,708 @@
+// Connects the page to the math in payout.js. Nothing here sends data anywhere.
+(function () {
+  "use strict";
+
+  var RevShare = window.RevShare;
+  var Csv = window.RevShareCsv;
+  var MAX_BYTES = 20 * 1024 * 1024;
+  var MAX_ROWS = 50000;
+  var PAGE = 100;
+
+  var whole = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+  var cents = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
+  var count = new Intl.NumberFormat("en-US");
+
+  function byId(id) {
+    return document.getElementById(id);
+  }
+
+  function make(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  // Small amounts show cents. Large ones are rounded to the dollar.
+  function money(value) {
+    return Math.abs(value) < 1000 && Math.round(value * 100) % 100 !== 0 ? cents.format(value) : whole.format(value);
+  }
+
+  function signedMoney(value) {
+    return (value > 0 ? "+" : "") + money(value);
+  }
+
+  function percent(value) {
+    return String(Math.round(value * 10) / 10) + "%";
+  }
+
+  function plural(number, word) {
+    return count.format(number) + " " + word + (number === 1 ? "" : "s");
+  }
+
+  function showError(node, message) {
+    node.textContent = message || "";
+    node.hidden = !message;
+  }
+
+  // Reads a field as a number. Blank gives the fallback.
+  function readNumber(input, fallback) {
+    var text = input.value.trim().replace(/%$/, "");
+    if (text === "") return fallback;
+    return RevShare.parseAmount(text);
+  }
+
+  // Builds one deal form inside the container and returns a reader for it.
+  // prefix keeps the field ids of the two forms apart.
+  function dealForm(container, prefix, title, defaults, onChange) {
+    var tiers = defaults.tiers.map(function (tier) {
+      return { upTo: tier.upTo === null ? "" : String(tier.upTo), rate: String(tier.rate) };
+    });
+    var fields = {};
+
+    function field(parent, name, label, value, help) {
+      var wrap = make("div", "field");
+      var id = prefix + "-" + name;
+      var labelNode = make("label", "", label);
+      labelNode.htmlFor = id;
+      var input = make("input");
+      input.id = id;
+      input.type = "text";
+      input.inputMode = "decimal";
+      input.autocomplete = "off";
+      input.value = value;
+      input.addEventListener("input", onChange);
+      var error = make("p", "error");
+      error.setAttribute("role", "alert");
+      error.hidden = true;
+      wrap.appendChild(labelNode);
+      wrap.appendChild(input);
+      if (help) wrap.appendChild(make("p", "help", help));
+      wrap.appendChild(error);
+      parent.appendChild(wrap);
+      fields[name] = { input: input, error: error };
+      return wrap;
+    }
+
+    function select(parent, name, label, options, value) {
+      var wrap = make("div", "field");
+      var id = prefix + "-" + name;
+      var labelNode = make("label", "", label);
+      labelNode.htmlFor = id;
+      var node = make("select");
+      node.id = id;
+      options.forEach(function (option) {
+        var item = make("option", "", option[1]);
+        item.value = option[0];
+        node.appendChild(item);
+      });
+      node.value = value;
+      wrap.appendChild(labelNode);
+      wrap.appendChild(node);
+      parent.appendChild(wrap);
+      fields[name] = { input: node };
+      return node;
+    }
+
+    var set = make("fieldset");
+    set.appendChild(make("legend", "", title));
+    var model = select(
+      set,
+      "model",
+      "How the share works",
+      [
+        ["flat", "One flat rate"],
+        ["tiered", "Tiers by revenue"],
+      ],
+      defaults.model,
+    );
+
+    var flatBox = make("div");
+    field(flatBox, "rate", "Partner's share of net revenue (%)", String(defaults.rate));
+    set.appendChild(flatBox);
+
+    var tierBox = make("div");
+    var tierList = make("div", "tiers");
+    var tierError = make("p", "error");
+    tierError.setAttribute("role", "alert");
+    tierError.hidden = true;
+    var addTier = make("button", "button", "Add a tier");
+    addTier.type = "button";
+    tierBox.appendChild(make("p", "tier-title", "Tiers, by net revenue per month"));
+    tierBox.appendChild(tierList);
+    tierBox.appendChild(tierError);
+    tierBox.appendChild(addTier);
+    var tierMode = select(
+      tierBox,
+      "tierMode",
+      "How tiers apply",
+      [
+        ["marginal", "Each rate applies only to revenue inside its tier"],
+        ["whole", "The reached tier's rate applies to all revenue"],
+      ],
+      defaults.tierMode,
+    );
+    set.appendChild(tierBox);
+
+    function tierInput(index, key, label) {
+      var input = make("input");
+      input.type = "text";
+      input.inputMode = "decimal";
+      input.autocomplete = "off";
+      input.value = tiers[index][key];
+      input.setAttribute("aria-label", label);
+      input.addEventListener("input", function () {
+        tiers[index][key] = input.value;
+        onChange();
+      });
+      return input;
+    }
+
+    // Rows are rebuilt only when a tier is added or removed, so typing keeps focus.
+    function drawTiers() {
+      tierList.textContent = "";
+      tiers.forEach(function (tier, index) {
+        var last = index === tiers.length - 1;
+        var row = make("div", "tier");
+        if (last) {
+          row.appendChild(make("span", "tier-label", tiers.length === 1 ? "All revenue" : "Above that"));
+        } else {
+          row.appendChild(make("span", "tier-label", "Up to $"));
+          row.appendChild(tierInput(index, "upTo", "Tier " + (index + 1) + " upper limit in dollars"));
+        }
+        row.appendChild(make("span", "tier-label", "pays"));
+        row.appendChild(tierInput(index, "rate", "Tier " + (index + 1) + " rate in percent"));
+        row.appendChild(make("span", "tier-label", "%"));
+        if (!last) {
+          var remove = make("button", "button button-small", "Remove");
+          remove.type = "button";
+          remove.setAttribute("aria-label", "Remove tier " + (index + 1));
+          remove.addEventListener("click", function () {
+            tiers.splice(index, 1);
+            drawTiers();
+            onChange();
+          });
+          row.appendChild(remove);
+        }
+        tierList.appendChild(row);
+      });
+      addTier.hidden = tiers.length >= RevShare.MAX_TIERS;
+    }
+
+    addTier.addEventListener("click", function () {
+      var before = tiers.length > 1 ? RevShare.parseAmount(tiers[tiers.length - 2].upTo) : 0;
+      var limit = isNaN(before) || before <= 0 ? 10000 : before * 2;
+      tiers.splice(tiers.length - 1, 0, { upTo: String(limit), rate: tiers[tiers.length - 1].rate });
+      drawTiers();
+      onChange();
+    });
+
+    field(set, "deductions", "Deductions before the split (%)", String(defaults.deductions), "Fees, refunds, and chargebacks taken off gross revenue first.");
+    field(set, "guarantee", "Minimum guarantee per month ($)", defaults.guarantee ? String(defaults.guarantee) : "", "The least the partner is paid. Leave blank for none.");
+    field(set, "cap", "Payout cap per month ($)", defaults.cap === null ? "" : String(defaults.cap), "The most the partner is paid. Leave blank for none.");
+    field(set, "threshold", "Payout threshold ($)", defaults.threshold ? String(defaults.threshold) : "", "Payouts under this amount are held for a later month. Leave blank for none.");
+    container.appendChild(set);
+
+    function showModel() {
+      flatBox.hidden = model.value !== "flat";
+      tierBox.hidden = model.value !== "tiered";
+    }
+    model.addEventListener("change", function () {
+      showModel();
+      onChange();
+    });
+    tierMode.addEventListener("change", onChange);
+    showModel();
+    drawTiers();
+
+    // Returns the deal if every field is valid, or null. Shows what is wrong.
+    return function read() {
+      var deal = {
+        model: model.value,
+        rate: readNumber(fields.rate.input, NaN),
+        tierMode: tierMode.value,
+        tiers: tiers.map(function (tier, index) {
+          return {
+            upTo: index === tiers.length - 1 ? null : RevShare.parseAmount(tier.upTo),
+            rate: RevShare.parseAmount(tier.rate.trim().replace(/%$/, "")),
+          };
+        }),
+        deductions: readNumber(fields.deductions.input, 0),
+        guarantee: readNumber(fields.guarantee.input, 0),
+        cap: readNumber(fields.cap.input, null),
+        threshold: readNumber(fields.threshold.input, 0),
+      };
+      var check = RevShare.validateDeal(deal);
+      ["rate", "deductions", "guarantee", "cap", "threshold"].forEach(function (name) {
+        var hidden = name === "rate" && deal.model !== "flat";
+        var message = hidden ? "" : check.errors[name];
+        showError(fields[name].error, message);
+        fields[name].input.setAttribute("aria-invalid", message ? "true" : "false");
+      });
+      showError(tierError, deal.model === "tiered" ? check.errors.tiers : "");
+      return check.ok ? deal : null;
+    };
+  }
+
+  var state = {
+    current: null,
+    proposed: null,
+    gross: NaN,
+    result: null,
+    comparison: null,
+    file: null,
+    batch: null,
+    shown: PAGE,
+  };
+
+  var readCurrent = dealForm(
+    byId("deal-current"),
+    "current",
+    "The deal",
+    {
+      model: "flat",
+      rate: 30,
+      tierMode: "marginal",
+      tiers: [
+        { upTo: 10000, rate: 20 },
+        { upTo: 50000, rate: 30 },
+        { upTo: null, rate: 40 },
+      ],
+      deductions: 5,
+      guarantee: 0,
+      cap: null,
+      threshold: 50,
+    },
+    update,
+  );
+  var readProposed = dealForm(
+    byId("deal-proposed"),
+    "proposed",
+    "The proposed deal",
+    {
+      model: "tiered",
+      rate: 35,
+      tierMode: "marginal",
+      tiers: [
+        { upTo: 25000, rate: 25 },
+        { upTo: 75000, rate: 35 },
+        { upTo: null, rate: 45 },
+      ],
+      deductions: 5,
+      guarantee: 0,
+      cap: null,
+      threshold: 50,
+    },
+    update,
+  );
+
+  function tierName(band) {
+    if (band.upTo === null) return band.from === 0 ? "All revenue" : "Above " + money(band.from);
+    return money(band.from) + " to " + money(band.upTo);
+  }
+
+  function renderResult() {
+    var result = state.result;
+    byId("payout").textContent = money(result.payout);
+    byId("net").textContent = money(result.net);
+    byId("keep").textContent = money(result.keep);
+    byId("effective").textContent = percent(result.effectiveRate);
+    byId("paid-label").textContent = result.held > 0 ? "Held, under the threshold" : "Paid this month";
+    byId("paid").textContent = money(result.held > 0 ? result.held : result.payable);
+
+    var note = "";
+    if (result.adjustment === "guarantee") {
+      note = "The minimum guarantee raised this from " + money(result.share) + ".";
+    } else if (result.adjustment === "cap") {
+      note = "The cap lowered this from " + money(result.share) + ".";
+    }
+    if (result.keep < 0) note += (note ? " " : "") + "You pay out more than the net revenue this partner brought in.";
+    byId("adjustment").textContent = note;
+    byId("adjustment").hidden = note === "";
+
+    var tiered = state.current.model === "tiered";
+    byId("bands").hidden = !tiered;
+    var body = byId("band-rows");
+    body.textContent = "";
+    if (tiered) {
+      result.bands.forEach(function (band) {
+        var row = make("tr");
+        row.appendChild(make("td", "", tierName(band)));
+        row.appendChild(make("td", "", percent(band.rate)));
+        row.appendChild(make("td", "", money(band.revenue)));
+        row.appendChild(make("td", "", money(band.share)));
+        body.appendChild(row);
+      });
+    }
+  }
+
+  function breakEvenText(who, target, value) {
+    if (value === null) {
+      return who + ": no amount of revenue up to 100 times today's gets back to " + money(target) + " under the proposed deal.";
+    }
+    if (value <= state.gross) {
+      return who + ": already at or above today's " + money(target) + " at current revenue.";
+    }
+    var growth = state.gross === 0 ? "" : " (" + percent((value / state.gross - 1) * 100) + " growth)";
+    return who + ": gross revenue needs to reach " + money(value) + " a month" + growth + " to match today's " + money(target) + ".";
+  }
+
+  function renderComparison() {
+    var comparison = state.comparison;
+    var rows = [
+      ["Partner payout", comparison.current.payout, comparison.proposed.payout, money, signedMoney],
+      ["You keep", comparison.current.keep, comparison.proposed.keep, money, signedMoney],
+      [
+        "Effective rate on gross",
+        comparison.current.effectiveRate,
+        comparison.proposed.effectiveRate,
+        percent,
+        function (value) {
+          return (value > 0 ? "+" : "") + (Math.round(value * 10) / 10) + " pts";
+        },
+      ],
+    ];
+    var body = byId("compare-rows");
+    body.textContent = "";
+    rows.forEach(function (item) {
+      var row = make("tr");
+      row.appendChild(make("td", "", item[0]));
+      row.appendChild(make("td", "", item[3](item[1])));
+      row.appendChild(make("td", "", item[3](item[2])));
+      row.appendChild(make("td", "", item[4](item[2] - item[1])));
+      body.appendChild(row);
+    });
+    var yearRow = make("tr");
+    yearRow.appendChild(make("td", "", "You keep, per year"));
+    yearRow.appendChild(make("td", "", money(comparison.current.keep * 12)));
+    yearRow.appendChild(make("td", "", money(comparison.proposed.keep * 12)));
+    yearRow.appendChild(make("td", "", signedMoney(comparison.keepChange * 12)));
+    body.appendChild(yearRow);
+
+    byId("break-you").textContent = breakEvenText("For you to keep the same", comparison.current.keep, comparison.youBreakEven);
+    byId("break-partner").textContent = breakEvenText(
+      "For the partner to earn the same",
+      comparison.current.payout,
+      comparison.partnerBreakEven,
+    );
+  }
+
+  function comparing() {
+    return byId("compare-on").checked;
+  }
+
+  // Recalculates everything from the form. Results that no longer match the
+  // form are dimmed until the inputs are valid again.
+  function update() {
+    var gross = RevShare.parseAmount(byId("gross").value);
+    var grossError = "";
+    if (isNaN(gross)) grossError = "Enter the partner's gross revenue as a number.";
+    else if (gross < 0) grossError = "Gross revenue cannot be negative.";
+    else if (gross > RevShare.MAX_MONEY) grossError = "Gross revenue is too large.";
+    showError(byId("gross-error"), grossError);
+    byId("gross").setAttribute("aria-invalid", grossError ? "true" : "false");
+
+    state.gross = gross;
+    state.current = readCurrent();
+    var valid = !grossError && state.current !== null;
+    byId("results").classList.toggle("stale", !valid);
+    byId("copy").disabled = !valid;
+    state.result = valid ? RevShare.calculate(state.current, gross) : null;
+    if (valid) renderResult();
+
+    byId("compare").hidden = !comparing();
+    state.proposed = comparing() ? readProposed() : null;
+    var canCompare = valid && state.proposed !== null;
+    byId("compare-results").classList.toggle("stale", comparing() && !canCompare);
+    state.comparison = canCompare ? RevShare.compare(state.current, state.proposed, gross) : null;
+    if (canCompare) renderComparison();
+
+    renderBatch();
+  }
+
+  function summary() {
+    var result = state.result;
+    var deal = state.current;
+    var lines = ["Rev share deal, per month"];
+    lines.push("Gross revenue: " + money(result.gross));
+    if (deal.deductions > 0) lines.push("Deductions: " + percent(deal.deductions) + " (" + money(result.deducted) + ")");
+    lines.push("Net revenue: " + money(result.net));
+    if (deal.model === "flat") {
+      lines.push("Share: " + percent(deal.rate) + " of net revenue");
+    } else {
+      lines.push(
+        "Share: tiers, " + (deal.tierMode === "marginal" ? "each rate on the revenue inside its tier" : "reached tier's rate on all revenue"),
+      );
+      result.bands.forEach(function (band) {
+        lines.push("  " + tierName(band) + " at " + percent(band.rate));
+      });
+    }
+    if (deal.guarantee > 0) lines.push("Minimum guarantee: " + money(deal.guarantee));
+    if (deal.cap !== null) lines.push("Cap: " + money(deal.cap));
+    if (deal.threshold > 0) lines.push("Payout threshold: " + money(deal.threshold));
+    lines.push("Partner payout: " + money(result.payout) + " (" + percent(result.effectiveRate) + " of gross)");
+    if (result.held > 0) lines.push("Held this month, under the threshold.");
+    lines.push("You keep: " + money(result.keep));
+    if (state.comparison) {
+      var comparison = state.comparison;
+      lines.push("");
+      lines.push("Proposed deal at the same revenue");
+      lines.push("Partner payout: " + money(comparison.proposed.payout) + " (" + signedMoney(comparison.payoutChange) + ")");
+      lines.push("You keep: " + money(comparison.proposed.keep) + " (" + signedMoney(comparison.keepChange) + ")");
+      lines.push(byId("break-you").textContent);
+      lines.push(byId("break-partner").textContent);
+    }
+    lines.push("");
+    lines.push("An estimate from the Rev Share and Payout Calculator. Not accounting or tax advice.");
+    return lines.join("\n");
+  }
+
+  byId("copy").addEventListener("click", function () {
+    if (!state.result) return;
+    var status = byId("copy-status");
+    var done = function (message) {
+      status.textContent = message;
+      setTimeout(function () {
+        status.textContent = "";
+      }, 3000);
+    };
+    if (!navigator.clipboard) return done("Copying is not available in this browser.");
+    navigator.clipboard.writeText(summary()).then(
+      function () {
+        done("Copied.");
+      },
+      function () {
+        done("Copy was blocked by the browser.");
+      },
+    );
+  });
+
+  // Section 3: payouts for every partner in a file.
+  function guess(headers, patterns) {
+    for (var p = 0; p < patterns.length; p++) {
+      for (var i = 0; i < headers.length; i++) {
+        if (patterns[p].test(headers[i].trim())) return i;
+      }
+    }
+    return -1;
+  }
+
+  function loadText(text, fileName) {
+    var parsed = Csv.parse(text, { maxRows: MAX_ROWS });
+    if (!parsed.ok) {
+      showError(byId("file-error"), parsed.message);
+      byId("file-status").textContent = "";
+      byId("batch").hidden = true;
+      state.file = null;
+      return;
+    }
+    showError(byId("file-error"), "");
+    state.file = { name: fileName, headers: parsed.headers, rows: parsed.rows, truncated: parsed.truncated };
+    byId("file-status").textContent = fileName + ": " + count.format(parsed.rows.length) + " rows.";
+
+    var partnerGuess = guess(parsed.headers, [/^(partner|publisher|affiliate|creator)(\s*name)?$/i, /partner|publisher|affiliate|creator/i, /name|account/i]);
+    var revenueGuess = guess(parsed.headers, [/^(gross\s*)?revenue$/i, /gross/i, /revenue|sales|gmv/i, /amount|total/i]);
+    [
+      ["col-partner", partnerGuess === -1 ? 0 : partnerGuess],
+      ["col-revenue", revenueGuess === -1 ? parsed.headers.length - 1 : revenueGuess],
+    ].forEach(function (item) {
+      var node = byId(item[0]);
+      node.textContent = "";
+      parsed.headers.forEach(function (header, index) {
+        var option = make("option", "", header);
+        option.value = String(index);
+        node.appendChild(option);
+      });
+      node.value = String(item[1]);
+    });
+    state.shown = PAGE;
+    byId("batch").hidden = false;
+    renderBatch();
+  }
+
+  function loadFile(file) {
+    if (!file) return;
+    if (file.size > MAX_BYTES) {
+      showError(byId("file-error"), "That file is over 20 MB. Export fewer columns or split it, then try again.");
+      return;
+    }
+    byId("file-status").textContent = "Reading " + file.name + "...";
+    var reader = new FileReader();
+    reader.onload = function () {
+      loadText(String(reader.result), file.name);
+    };
+    reader.onerror = function () {
+      showError(byId("file-error"), "That file could not be read.");
+      byId("file-status").textContent = "";
+    };
+    reader.readAsText(file);
+  }
+
+  function status(result) {
+    if (result.held > 0) return "Held, under threshold";
+    if (result.payout === 0) return "Nothing to pay";
+    if (result.adjustment === "guarantee") return "Pay, at the guarantee";
+    if (result.adjustment === "cap") return "Pay, at the cap";
+    return "Pay";
+  }
+
+  function renderBatch() {
+    var file = state.file;
+    state.batch = null;
+    if (!file) return;
+    var stale = state.current === null;
+    byId("batch").classList.toggle("stale", stale);
+    byId("export").disabled = stale;
+    if (stale) return;
+
+    var partnerColumn = Number(byId("col-partner").value);
+    var revenueColumn = Number(byId("col-revenue").value);
+    var rows = file.rows.map(function (row) {
+      return { partner: row[partnerColumn], gross: RevShare.parseAmount(row[revenueColumn]) };
+    });
+    var batch = RevShare.batch(state.current, rows);
+    var proposed = state.proposed ? RevShare.batch(state.proposed, rows) : null;
+    state.batch = { current: batch, proposed: proposed };
+
+    var totals = batch.totals;
+    byId("batch-partners").textContent = count.format(totals.partners);
+    byId("batch-gross").textContent = money(totals.gross);
+    byId("batch-payout").textContent = money(totals.payout);
+    byId("batch-keep").textContent = money(totals.keep);
+
+    var notes = [];
+    if (totals.heldPartners > 0) {
+      notes.push(money(totals.held) + " is held for " + plural(totals.heldPartners, "partner") + " under the payout threshold, so " + money(totals.payable) + " is paid now.");
+    }
+    if (proposed) {
+      notes.push("Under the proposed deal the total payout is " + money(proposed.totals.payout) + " (" + signedMoney(proposed.totals.payout - totals.payout) + ").");
+    }
+    if (batch.skipped > 0) {
+      notes.push(plural(batch.skipped, "row") + (batch.skipped === 1 ? " was" : " were") + " skipped because the revenue was not a usable amount.");
+    }
+    if (file.truncated) notes.push("Only the first " + count.format(MAX_ROWS) + " rows were read.");
+    byId("batch-note").textContent = notes.join(" ");
+
+    var head = byId("batch-head");
+    head.textContent = "";
+    var titles = ["Partner", "Gross revenue", "Payout", "Effective rate", "Status"];
+    if (proposed) titles.push("Proposed payout", "Change");
+    titles.forEach(function (title) {
+      head.appendChild(make("th", "", title));
+    });
+
+    var body = byId("batch-rows");
+    body.textContent = "";
+    batch.rows.slice(0, state.shown).forEach(function (item, index) {
+      var row = make("tr");
+      row.appendChild(make("td", "", item.partner));
+      row.appendChild(make("td", "", money(item.result.gross)));
+      row.appendChild(make("td", "", money(item.result.payout)));
+      row.appendChild(make("td", "", percent(item.result.effectiveRate)));
+      row.appendChild(make("td", "", status(item.result)));
+      if (proposed) {
+        var next = proposed.rows[index].result;
+        row.appendChild(make("td", "", money(next.payout)));
+        row.appendChild(make("td", "", signedMoney(next.payout - item.result.payout)));
+      }
+      body.appendChild(row);
+    });
+
+    var left = batch.rows.length - state.shown;
+    byId("more").hidden = left <= 0;
+    byId("more").textContent = "Show " + Math.min(PAGE, left) + " more partners (" + count.format(left) + " left)";
+  }
+
+  function cents2(value) {
+    return Math.round(value * 100) / 100;
+  }
+
+  // The download is built in the browser and saved straight to the device.
+  function exportBatch() {
+    if (!state.batch) return;
+    var proposed = state.batch.proposed;
+    var header = ["Partner", "Gross revenue", "Deductions", "Net revenue", "Payout", "Paid now", "Held", "Effective rate %", "Status"];
+    if (proposed) header.push("Proposed payout", "Change");
+    var rows = [header];
+    state.batch.current.rows.forEach(function (item, index) {
+      var result = item.result;
+      var line = [
+        item.partner,
+        cents2(result.gross),
+        cents2(result.deducted),
+        cents2(result.net),
+        cents2(result.payout),
+        cents2(result.payable),
+        cents2(result.held),
+        cents2(result.effectiveRate),
+        status(result),
+      ];
+      if (proposed) {
+        var next = proposed.rows[index].result;
+        line.push(cents2(next.payout), cents2(next.payout - result.payout));
+      }
+      rows.push(line);
+    });
+    var blob = new Blob(["\ufeff" + Csv.serialize(rows)], { type: "text/csv;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var link = make("a");
+    link.href = url;
+    link.download = "partner-payouts.csv";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(function () {
+      URL.revokeObjectURL(url);
+    }, 1000);
+  }
+
+  byId("gross").addEventListener("input", update);
+  byId("compare-on").addEventListener("change", update);
+  byId("file").addEventListener("change", function (event) {
+    loadFile(event.target.files[0]);
+    event.target.value = "";
+  });
+  var drop = byId("drop");
+  ["dragenter", "dragover"].forEach(function (name) {
+    drop.addEventListener(name, function (event) {
+      event.preventDefault();
+      drop.classList.add("drop-over");
+    });
+  });
+  ["dragleave", "drop"].forEach(function (name) {
+    drop.addEventListener(name, function (event) {
+      event.preventDefault();
+      drop.classList.remove("drop-over");
+    });
+  });
+  drop.addEventListener("drop", function (event) {
+    loadFile(event.dataTransfer && event.dataTransfer.files[0]);
+  });
+  // A file dropped outside the box would otherwise make the browser open it.
+  ["dragover", "drop"].forEach(function (name) {
+    window.addEventListener(name, function (event) {
+      event.preventDefault();
+    });
+  });
+  byId("sample").addEventListener("click", function () {
+    loadText(window.RevShareSample.text, window.RevShareSample.name);
+  });
+  ["col-partner", "col-revenue"].forEach(function (id) {
+    byId(id).addEventListener("change", function () {
+      state.shown = PAGE;
+      renderBatch();
+    });
+  });
+  byId("more").addEventListener("click", function () {
+    state.shown += PAGE;
+    renderBatch();
+  });
+  byId("export").addEventListener("click", exportBatch);
+  ["inputs", "proposed-inputs"].forEach(function (id) {
+    byId(id).addEventListener("submit", function (event) {
+      event.preventDefault();
+    });
+  });
+
+  update();
+})();
