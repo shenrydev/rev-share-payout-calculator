@@ -81,3 +81,9 @@ test("cells that a spreadsheet would run as a formula are neutralized", () => {
   assert.equal(safeCell("Acme"), "Acme");
   assert.equal(serialize([["=1+1"]]), "'=1+1");
 });
+
+test("real numbers are written as numbers, including negative ones", () => {
+  assert.equal(safeCell(-250.5), "-250.5");
+  assert.equal(safeCell("-250.5"), "'-250.5");
+  assert.equal(serialize([["Change", -40]]), "Change,-40");
+});
