@@ -1,0 +1,274 @@
+// Revenue share math. No dependencies. Works in the browser and in Node.
+//
+// A deal turns a partner's gross revenue into a payout in five steps:
+//   1. Take deductions off the gross to get net revenue.
+//   2. Apply the share: one flat rate, or tiers.
+//   3. Raise the result to the minimum guarantee, if there is one.
+//   4. Lower it to the cap, if there is one.
+//   5. Hold it for later if it is under the payout threshold.
+
+(function (root) {
+  "use strict";
+
+  var MAX_MONEY = 1e12;
+  var MAX_TIERS = 8;
+
+  function isNumber(value) {
+    return typeof value === "number" && isFinite(value);
+  }
+
+  // A deal:
+  //   model: "flat" or "tiered"
+  //   rate: percent of net revenue paid to the partner (flat model)
+  //   tiers: [{ upTo, rate }] in rising order. upTo is a net revenue amount.
+  //          The last tier has upTo null, meaning "everything above".
+  //   tierMode: "marginal" pays each tier's rate only on the revenue inside
+  //             that tier. "whole" pays the reached tier's rate on all revenue.
+  //   deductions: percent taken off gross before the share (fees, refunds)
+  //   guarantee: the least the partner is paid in a period. 0 for none.
+  //   cap: the most the partner is paid in a period. null for none.
+  //   threshold: payouts under this are held, not paid. 0 for none.
+  //
+  // Returns { ok, errors }. errors maps a field name to a message.
+  function validateDeal(deal) {
+    var errors = {};
+
+    function percent(name, label) {
+      var value = deal[name];
+      if (!isNumber(value)) errors[name] = "Enter a number for " + label + ".";
+      else if (value < 0 || value > 100) errors[name] = label + " must be between 0 and 100.";
+    }
+    function money(name, label) {
+      var value = deal[name];
+      if (!isNumber(value)) errors[name] = "Enter a number for " + label + ".";
+      else if (value < 0) errors[name] = label + " cannot be negative.";
+      else if (value > MAX_MONEY) errors[name] = label + " is too large.";
+    }
+
+    percent("deductions", "Deductions");
+    money("guarantee", "The minimum guarantee");
+    money("threshold", "The payout threshold");
+    if (deal.cap !== null) {
+      money("cap", "The cap");
+      if (!errors.cap && !errors.guarantee && deal.cap < deal.guarantee) {
+        errors.cap = "The cap cannot be lower than the minimum guarantee.";
+      }
+    }
+
+    if (deal.model === "flat") {
+      percent("rate", "The share rate");
+    } else if (deal.model === "tiered") {
+      var tiers = deal.tiers;
+      if (!Array.isArray(tiers) || tiers.length === 0) {
+        errors.tiers = "Add at least one tier.";
+      } else if (tiers.length > MAX_TIERS) {
+        errors.tiers = "Use " + MAX_TIERS + " tiers or fewer.";
+      } else {
+        var previous = 0;
+        tiers.forEach(function (tier, index) {
+          if (errors.tiers) return;
+          var last = index === tiers.length - 1;
+          var position = "Tier " + (index + 1);
+          if (!isNumber(tier.rate) || tier.rate < 0 || tier.rate > 100) {
+            errors.tiers = position + ": the rate must be between 0 and 100.";
+          } else if (last) {
+            if (tier.upTo !== null) errors.tiers = "The last tier must cover everything above the one before it.";
+          } else if (!isNumber(tier.upTo) || tier.upTo <= previous) {
+            errors.tiers = position + ": the amount must be higher than the tier before it.";
+          } else if (tier.upTo > MAX_MONEY) {
+            errors.tiers = position + ": the amount is too large.";
+          } else {
+            previous = tier.upTo;
+          }
+        });
+      }
+      if (deal.tierMode !== "marginal" && deal.tierMode !== "whole") errors.tierMode = "Choose how tiers apply.";
+    } else {
+      errors.model = "Choose a flat rate or tiers.";
+    }
+
+    return { ok: Object.keys(errors).length === 0, errors: errors };
+  }
+
+  // The share of net revenue before any guarantee, cap, or threshold.
+  // Returns { share, bands }. bands lists what each tier contributed.
+  function shareOf(deal, net) {
+    if (deal.model === "flat") {
+      return {
+        share: (net * deal.rate) / 100,
+        bands: [{ from: 0, upTo: null, rate: deal.rate, revenue: net, share: (net * deal.rate) / 100 }],
+      };
+    }
+
+    var bands = [];
+    var from = 0;
+    var total = 0;
+    deal.tiers.forEach(function (tier) {
+      var top = tier.upTo === null ? Infinity : tier.upTo;
+      var revenue;
+      if (deal.tierMode === "whole") {
+        // The tier that the revenue lands in sets the rate for all of it.
+        var landsHere = net > from && net <= top;
+        var emptyFirst = net === 0 && from === 0;
+        revenue = landsHere || emptyFirst ? net : 0;
+      } else {
+        revenue = Math.max(0, Math.min(net, top) - from);
+      }
+      var share = (revenue * tier.rate) / 100;
+      bands.push({ from: from, upTo: tier.upTo, rate: tier.rate, revenue: revenue, share: share });
+      total += share;
+      from = top;
+    });
+    return { share: total, bands: bands };
+  }
+
+  // Works out one period's payout for one partner. The deal must be valid.
+  // Returns:
+  //   gross, deducted, net: the revenue before and after deductions
+  //   share: what the rate or tiers give
+  //   payout: after the guarantee and the cap
+  //   payable: what is paid now. 0 when the payout is under the threshold.
+  //   held: what is carried to a later period
+  //   keep: what is left for you, net revenue minus payout. Can be negative
+  //         when a guarantee is larger than the net revenue.
+  //   effectiveRate: payout as a percent of gross
+  //   adjustment: "guarantee", "cap", or "" for which rule changed the share
+  //   bands: the tier breakdown
+  function calculate(deal, gross) {
+    var deducted = (gross * deal.deductions) / 100;
+    var net = gross - deducted;
+    var shared = shareOf(deal, net);
+    var payout = shared.share;
+    var adjustment = "";
+    if (payout < deal.guarantee) {
+      payout = deal.guarantee;
+      adjustment = "guarantee";
+    }
+    if (deal.cap !== null && payout > deal.cap) {
+      payout = deal.cap;
+      adjustment = "cap";
+    }
+    var isHeld = payout > 0 && payout < deal.threshold;
+    return {
+      gross: gross,
+      deducted: deducted,
+      net: net,
+      share: shared.share,
+      payout: payout,
+      payable: isHeld ? 0 : payout,
+      held: isHeld ? payout : 0,
+      keep: net - payout,
+      effectiveRate: gross === 0 ? 0 : (payout / gross) * 100,
+      adjustment: adjustment,
+      bands: shared.bands,
+    };
+  }
+
+  // The lowest gross revenue at which measure(gross) reaches the target.
+  // Looks up to 100 times the starting revenue. Returns null if it never does.
+  function lowestReaching(measure, target, startingGross) {
+    if (measure(0) >= target) return 0;
+    var limit = Math.min(MAX_MONEY, Math.max(startingGross, 1) * 100);
+    var steps = 4000;
+    var low = 0;
+    for (var i = 1; i <= steps; i++) {
+      // Even steps near the start, where the answer usually is, then wider ones.
+      var high = limit * Math.pow(i / steps, 3);
+      if (measure(high) >= target) {
+        for (var n = 0; n < 60; n++) {
+          var middle = (low + high) / 2;
+          if (measure(middle) >= target) high = middle;
+          else low = middle;
+        }
+        return high;
+      }
+      low = high;
+    }
+    return null;
+  }
+
+  // Compares a current deal with a proposed one at the same gross revenue, and
+  // finds how much revenue the proposed deal needs for each side to be no
+  // worse off than under the current deal today.
+  // Returns:
+  //   current, proposed: the two results at this gross
+  //   payoutChange, keepChange: proposed minus current
+  //   youBreakEven: gross revenue at which you keep as much as you do now
+  //   partnerBreakEven: gross revenue at which the partner earns as much as now
+  //   Both are null when 100 times today's revenue is still not enough.
+  function compare(current, proposed, gross) {
+    var now = calculate(current, gross);
+    var next = calculate(proposed, gross);
+    return {
+      current: now,
+      proposed: next,
+      payoutChange: next.payout - now.payout,
+      keepChange: next.keep - now.keep,
+      youBreakEven: lowestReaching(
+        function (value) {
+          return calculate(proposed, value).keep;
+        },
+        now.keep,
+        gross,
+      ),
+      partnerBreakEven: lowestReaching(
+        function (value) {
+          return calculate(proposed, value).payout;
+        },
+        now.payout,
+        gross,
+      ),
+    };
+  }
+
+  // Works out payouts for many partners under one deal.
+  // rows: [{ partner, gross }]. A row whose gross is not a usable number is
+  // skipped and counted.
+  // Returns { rows: [{ partner, result }], skipped, totals }.
+  function batch(deal, rows) {
+    var totals = { gross: 0, net: 0, payout: 0, payable: 0, held: 0, keep: 0, partners: 0, heldPartners: 0 };
+    var out = [];
+    var skipped = 0;
+    rows.forEach(function (row) {
+      if (!isNumber(row.gross) || row.gross < 0 || row.gross > MAX_MONEY) {
+        skipped++;
+        return;
+      }
+      var result = calculate(deal, row.gross);
+      out.push({ partner: row.partner, result: result });
+      totals.gross += result.gross;
+      totals.net += result.net;
+      totals.payout += result.payout;
+      totals.payable += result.payable;
+      totals.held += result.held;
+      totals.keep += result.keep;
+      totals.partners++;
+      if (result.held > 0) totals.heldPartners++;
+    });
+    return { rows: out, skipped: skipped, totals: totals };
+  }
+
+  // Reads an amount as people type it: "$12,500.50", " 1200 ", "(300)".
+  // Returns NaN for anything that is not a plain amount.
+  function parseAmount(value) {
+    var text = value === null || value === undefined ? "" : String(value).trim();
+    if (text === "") return NaN;
+    var negative = /^\(.*\)$/.test(text) || /^-/.test(text);
+    text = text.replace(/^[(-]|\)$/g, "").replace(/[$€£\s]/g, "").replace(/,(?=\d{3}(\D|$))/g, "");
+    if (!/^\d+(\.\d+)?$|^\.\d+$/.test(text)) return NaN;
+    var amount = Number(text);
+    return negative ? -amount : amount;
+  }
+
+  var api = {
+    validateDeal: validateDeal,
+    calculate: calculate,
+    compare: compare,
+    batch: batch,
+    parseAmount: parseAmount,
+    MAX_MONEY: MAX_MONEY,
+    MAX_TIERS: MAX_TIERS,
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.RevShare = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);
