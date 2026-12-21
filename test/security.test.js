@@ -51,6 +51,54 @@ test("the export neutralizes spreadsheet formulas but keeps real numbers", () =>
   assert.equal(out.trim(), "'=1+1,'+1,'-1,'@SUM(A1),'\tx,plain,-12.5");
 });
 
+test("every download goes through the safe CSV writer", () => {
+  const app = read("app.js");
+  const blobs = [...app.matchAll(/new Blob\(([^\n]*)/g)].map((m) => m[1]);
+  assert.equal(blobs.length, 1);
+  assert.match(blobs[0], /Csv\.serialize\(/);
+  assert.doesNotMatch(app, /data:text|encodeURIComponent/);
+});
+
+test("the export keeps hostile partner names and terms as text", () => {
+  const { serialize } = require("../csv.js");
+  const { batch } = require("../payout.js");
+  const deal = { model: "flat", rate: 30, deductions: 0, guarantee: 0, cap: null, threshold: 0 };
+  const hostile = ['=HYPERLINK("x")', "+1+1", "-2+3", "@SUM(A1)", "<script>alert(1)</script>"];
+  const result = batch(
+    deal,
+    hostile.map((cell) => ({ partner: cell, gross: 100, terms: { rate: cell, cap: cell, balance: cell } })),
+  );
+  // A formula or markup in a terms cell is never used as a number.
+  assert.equal(result.rows.length, 0);
+  assert.equal(result.problems.length, hostile.length);
+  for (const problem of result.problems) {
+    // The reason never repeats what the cell held.
+    assert.doesNotMatch(problem.reason, /[=+@<>()]|script|HYPERLINK|SUM/);
+  }
+  const lines = serialize(result.problems.map((problem) => [problem.partner, problem.reason])).trim().split(/\r?\n/);
+  for (const line of lines.slice(0, 4)) assert.match(line, /^"?'/);
+});
+
+test("the chart is built node by node, with no inline styles or handlers", () => {
+  for (const name of scripts) {
+    const text = read(name);
+    assert.doesNotMatch(text, /\.style\b|cssText|setAttribute\(\s*["']style["']|setAttribute\(\s*["']on/i, `${name} sets an inline style or handler`);
+    assert.doesNotMatch(text, /DOMParser|createContextualFragment|srcdoc|xlink:href|setAttribute\(\s*["']href["']|foreignObject/, `${name} uses a risky DOM API`);
+    for (const use of text.matchAll(/createElementNS\(([^,)]*)/g)) assert.equal(use[1].trim(), "SVG", `${name} makes a node in an unknown namespace`);
+  }
+  assert.match(read("app.js"), /var SVG = "http:\/\/www\.w3\.org\/2000\/svg";/);
+  // The namespace name is an identifier, not an address the page loads.
+  assert.equal([...read("app.js").matchAll(/https?:\/\//g)].length, 1);
+});
+
+test("the file size and row limits are still in place", () => {
+  const app = read("app.js");
+  assert.match(app, /var MAX_BYTES = 20 \* 1024 \* 1024;/);
+  assert.match(app, /var MAX_ROWS = 50000;/);
+  assert.match(app, /file\.size > MAX_BYTES/);
+  assert.match(app, /Csv\.parse\(text, \{ maxRows: MAX_ROWS \}\)/);
+});
+
 test("the sample data holds no contact details", () => {
   require("../sample.js");
   const { text } = globalThis.RevShareSample;
