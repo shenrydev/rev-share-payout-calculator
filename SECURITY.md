@@ -29,6 +29,8 @@ You can also download the repo, turn off your internet connection, and open `ind
 | A CSV cell that contains script or HTML | The page never builds HTML from text. Cells are shown as plain text. Trusted Types is enforced, so browsers that support it refuse to let any script do otherwise. |
 | A CSV cell that contains a spreadsheet formula | In the download, any cell that starts with `=`, `+`, `-`, `@`, tab, or return gets a leading `'`, so a spreadsheet shows it as text and does not run it. Amounts the tool worked out are written as plain numbers. |
 | A typed value that is not a number | Every field is checked. Anything that is not a sensible amount or rate shows an error and is not used. |
+| A terms cell in a partner file that is not a number | The row is skipped and listed with a reason. The reason never repeats what the cell held. |
+| A chart built from your numbers | The chart is drawn node by node as SVG. It uses no markup strings, no inline styles, and no outside library. |
 | Running text as code | The policy blocks `eval` and similar. Inline scripts and inline styles are blocked too. |
 | Another site embedding the tool to trick you (clickjacking) | The page stays hidden unless it is the top-level page. |
 | A huge or broken file freezing the page | Files over 20 MB are refused. Only the first 50,000 rows are read. A deal can have at most 8 tiers. Files that are not text are refused. |
