@@ -488,6 +488,11 @@ dd,
   min-width: 9rem;
 }
 
+/* The terms text is long. It keeps its width and the table scrolls. */
+#batch td.terms {
+  min-width: 17rem;
+}
+
 /* Wide tables scroll inside their card so the page itself never scrolls sideways. */
 .table-wrap {
   overflow-x: auto;

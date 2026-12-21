@@ -476,7 +476,7 @@
     var box = byId("chart");
     var series = state.series;
     if (!series) return;
-    var width = Math.max(280, Math.floor(box.clientWidth) || 640);
+    var width = Math.max(220, Math.floor(box.clientWidth) || 640);
     state.chartWidth = width;
     var wide = width >= 600;
     var height = wide ? 340 : 260;
@@ -507,7 +507,7 @@
       rowEnds[row] = center + half;
       return { text: text, center: center, row: row };
     });
-    var top = 8 + Math.max(1, rowEnds.length) * 14;
+    var top = 12 + Math.max(1, rowEnds.length) * 14;
     var bottom = height - 28;
 
     var low = 0;
@@ -557,7 +557,7 @@
       var label = labels[index];
       var markX = place(x(item.mark.gross));
       var labelY = 12 + label.row * 14;
-      chart.appendChild(svg("line", { class: item.mark.kind === "entered" ? "chart-mark chart-mark-entered" : "chart-mark", x1: markX, x2: markX, y1: labelY + 4, y2: bottom }));
+      chart.appendChild(svg("line", { class: item.mark.kind === "entered" ? "chart-mark chart-mark-entered" : "chart-mark", x1: markX, x2: markX, y1: top - 4, y2: bottom }));
       chart.appendChild(svg("text", { class: "chart-label", x: place(label.center), y: labelY, "text-anchor": "middle" }, label.text));
     });
 
@@ -739,7 +739,7 @@
     );
   });
 
-  // Section 3: payouts for every partner in a file.
+  // Section 4: payouts for every partner in a file.
   function guess(headers, patterns) {
     for (var p = 0; p < patterns.length; p++) {
       for (var i = 0; i < headers.length; i++) {
@@ -947,7 +947,7 @@
         row.appendChild(make("td", "", money(item.result.carry)));
       }
       if (ownTerms) {
-        row.appendChild(make("td", "", termsText(item.deal)));
+        row.appendChild(make("td", "terms", termsText(item.deal)));
         row.appendChild(make("td", "", fromFileText(item.fromFile)));
       }
       if (proposed) {
@@ -1075,7 +1075,7 @@
   // The chart is drawn at the width of its box, so it is redrawn when that changes.
   if (window.ResizeObserver) {
     new ResizeObserver(function () {
-      if (Math.max(280, Math.floor(byId("chart").clientWidth)) !== state.chartWidth) drawChart();
+      if (Math.max(220, Math.floor(byId("chart").clientWidth)) !== state.chartWidth) drawChart();
     }).observe(byId("chart"));
   } else {
     window.addEventListener("resize", drawChart);
