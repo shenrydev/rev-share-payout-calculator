@@ -221,33 +221,6 @@
     };
   }
 
-  // Works out payouts for many partners under one deal.
-  // rows: [{ partner, gross }]. A row whose gross is not a usable number is
-  // skipped and counted.
-  // Returns { rows: [{ partner, result }], skipped, totals }.
-  function batch(deal, rows) {
-    var totals = { gross: 0, net: 0, payout: 0, payable: 0, held: 0, keep: 0, partners: 0, heldPartners: 0 };
-    var out = [];
-    var skipped = 0;
-    rows.forEach(function (row) {
-      if (!isNumber(row.gross) || row.gross < 0 || row.gross > MAX_MONEY) {
-        skipped++;
-        return;
-      }
-      var result = calculate(deal, row.gross);
-      out.push({ partner: row.partner, result: result });
-      totals.gross += result.gross;
-      totals.net += result.net;
-      totals.payout += result.payout;
-      totals.payable += result.payable;
-      totals.held += result.held;
-      totals.keep += result.keep;
-      totals.partners++;
-      if (result.held > 0) totals.heldPartners++;
-    });
-    return { rows: out, skipped: skipped, totals: totals };
-  }
-
   // Reads an amount as people type it: "$12,500.50", " 1200 ", "(300)".
   // Returns NaN for anything that is not a plain amount.
   function parseAmount(value) {
@@ -260,10 +233,100 @@
     return negative ? -amount : amount;
   }
 
+  // The terms a partner file can set for one partner. Tiers are not in this
+  // list. They stay on the deal on the page.
+  var ROW_TERMS = [
+    { name: "rate", label: "share rate", percent: true },
+    { name: "deductions", label: "deductions rate", percent: true },
+    { name: "guarantee", label: "minimum guarantee", percent: false },
+    { name: "cap", label: "cap", percent: false },
+    { name: "threshold", label: "payout threshold", percent: false },
+  ];
+
+  // Reads one cell of terms. Returns { blank, value, error }.
+  function readTerm(cell, term) {
+    var text = cell === null || cell === undefined ? "" : String(cell).trim();
+    if (text === "") return { blank: true };
+    var value = parseAmount(term.percent ? text.replace(/\s*%$/, "") : text);
+    if (isNaN(value)) return { error: "the " + term.label + " is not a number" };
+    if (value < 0) return { error: "the " + term.label + " is negative" };
+    if (term.percent && value > 100) return { error: "the " + term.label + " is over 100%" };
+    if (value > MAX_MONEY) return { error: "the " + term.label + " is too large" };
+    return { value: value };
+  }
+
+  // Builds the deal for one partner from the deal on the page and the terms in
+  // that partner's row of the file.
+  // terms: { rate, deductions, guarantee, cap, threshold } as text from the
+  // file. A blank or missing term uses the page deal. A row with its own rate
+  // is paid that flat rate, not the page's tiers.
+  // Returns { deal, fromFile, errors }. fromFile names the terms that came
+  // from the file. deal is null when errors is not empty.
+  function rowDeal(page, terms) {
+    var fromFile = [];
+    var errors = [];
+    var deal = page;
+    if (terms) {
+      ROW_TERMS.forEach(function (term) {
+        var read = readTerm(terms[term.name], term);
+        if (read.blank) return;
+        if (read.error) {
+          errors.push(read.error);
+          return;
+        }
+        if (deal === page) deal = Object.assign({}, page);
+        deal[term.name] = read.value;
+        if (term.name === "rate") deal.model = "flat";
+        fromFile.push(term.name);
+      });
+    }
+    if (errors.length === 0 && deal.cap !== null && deal.cap < deal.guarantee) {
+      errors.push("the cap is lower than the minimum guarantee");
+    }
+    return { deal: errors.length ? null : deal, fromFile: fromFile, errors: errors };
+  }
+
+  // Works out payouts for many partners.
+  // rows: [{ partner, gross, terms }]. terms is optional and holds that
+  // partner's own terms as text from the file. See rowDeal.
+  // A row whose gross is not a usable number, or whose terms are not usable,
+  // is skipped, counted, and listed in problems with the reason.
+  // Returns { rows: [{ partner, result, deal, fromFile }], skipped, problems,
+  // totals }. problems: [{ index, partner, reason }]. index counts rows from 0.
+  function batch(deal, rows) {
+    var totals = { gross: 0, net: 0, payout: 0, payable: 0, held: 0, keep: 0, partners: 0, heldPartners: 0 };
+    var out = [];
+    var problems = [];
+    rows.forEach(function (row, index) {
+      var reasons = [];
+      if (!isNumber(row.gross) || row.gross < 0 || row.gross > MAX_MONEY) {
+        reasons.push("the revenue is not a usable amount");
+      }
+      var own = rowDeal(deal, row.terms);
+      reasons = reasons.concat(own.errors);
+      if (reasons.length) {
+        problems.push({ index: index, partner: row.partner, reason: reasons.join(", ") });
+        return;
+      }
+      var result = calculate(own.deal, row.gross);
+      out.push({ partner: row.partner, result: result, deal: own.deal, fromFile: own.fromFile });
+      totals.gross += result.gross;
+      totals.net += result.net;
+      totals.payout += result.payout;
+      totals.payable += result.payable;
+      totals.held += result.held;
+      totals.keep += result.keep;
+      totals.partners++;
+      if (result.held > 0) totals.heldPartners++;
+    });
+    return { rows: out, skipped: problems.length, problems: problems, totals: totals };
+  }
+
   var api = {
     validateDeal: validateDeal,
     calculate: calculate,
     compare: compare,
+    rowDeal: rowDeal,
     batch: batch,
     parseAmount: parseAmount,
     MAX_MONEY: MAX_MONEY,

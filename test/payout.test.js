@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validateDeal, calculate, compare, batch, parseAmount } = require("../payout.js");
+const { validateDeal, calculate, compare, batch, rowDeal, parseAmount } = require("../payout.js");
 
 const flat = (over) => Object.assign({ model: "flat", rate: 30, deductions: 0, guarantee: 0, cap: null, threshold: 0 }, over);
 const tiered = (over) =>
@@ -155,4 +155,71 @@ test("amounts are read the way people type them", () => {
   for (const bad of ["", "abc", "1e5", "12,5", "1.2.3", "=1+1", null, undefined]) {
     assert.ok(Number.isNaN(parseAmount(bad)), `${bad} should not parse`);
   }
+});
+
+test("a row with no terms of its own uses the page deal as it is", () => {
+  const page = tiered();
+  for (const terms of [undefined, {}, { rate: "", cap: "  ", guarantee: null }]) {
+    const own = rowDeal(page, terms);
+    assert.equal(own.deal, page);
+    assert.deepEqual(own.fromFile, []);
+    assert.deepEqual(own.errors, []);
+  }
+});
+
+test("terms in a row replace the page deal one by one", () => {
+  const page = flat({ deductions: 5, threshold: 50 });
+  const own = rowDeal(page, { rate: "40%", deductions: "", guarantee: "$1,000", cap: "20000", threshold: "" });
+  assert.deepEqual(own.fromFile, ["rate", "guarantee", "cap"]);
+  assert.equal(own.deal.rate, 40);
+  assert.equal(own.deal.deductions, 5);
+  assert.equal(own.deal.guarantee, 1000);
+  assert.equal(own.deal.cap, 20000);
+  assert.equal(own.deal.threshold, 50);
+  assert.equal(page.rate, 30, "the page deal is not changed");
+  assert.equal(validateDeal(own.deal).ok, true);
+});
+
+test("a row with its own rate is paid that flat rate, not the page's tiers", () => {
+  const own = rowDeal(tiered(), { rate: "25" });
+  assert.equal(own.deal.model, "flat");
+  near(calculate(own.deal, 60000).payout, 15000);
+  const kept = rowDeal(tiered(), { cap: "5000" });
+  assert.equal(kept.deal.model, "tiered");
+  near(calculate(kept.deal, 60000).payout, 5000);
+});
+
+test("bad terms in a row are named and no deal is built", () => {
+  const reasons = (terms) => rowDeal(flat(), terms).errors;
+  assert.deepEqual(reasons({ rate: "abc" }), ["the share rate is not a number"]);
+  assert.deepEqual(reasons({ rate: "140%" }), ["the share rate is over 100%"]);
+  assert.deepEqual(reasons({ deductions: "-5" }), ["the deductions rate is negative"]);
+  assert.deepEqual(reasons({ guarantee: "(100)" }), ["the minimum guarantee is negative"]);
+  assert.deepEqual(reasons({ cap: "=1+1" }), ["the cap is not a number"]);
+  assert.deepEqual(reasons({ threshold: "1e13" }), ["the payout threshold is not a number"]);
+  assert.deepEqual(reasons({ threshold: "99999999999999" }), ["the payout threshold is too large"]);
+  assert.deepEqual(reasons({ guarantee: "500", cap: "100" }), ["the cap is lower than the minimum guarantee"]);
+  assert.deepEqual(rowDeal(flat({ guarantee: 500 }), { cap: "100" }).errors, ["the cap is lower than the minimum guarantee"]);
+  assert.equal(reasons({ rate: "x", cap: "y" }).length, 2);
+  assert.equal(rowDeal(flat(), { rate: "x" }).deal, null);
+});
+
+test("batch applies each row's own terms and reports the rows it skips", () => {
+  const result = batch(flat(), [
+    { partner: "A", gross: 1000 },
+    { partner: "B", gross: 1000, terms: { rate: "50" } },
+    { partner: "C", gross: 1000, terms: { rate: "150" } },
+    { partner: "D", gross: NaN, terms: { cap: "-1" } },
+    { partner: "E", gross: 1000, terms: { cap: "100" } },
+  ]);
+  assert.deepEqual(result.rows.map((row) => row.partner), ["A", "B", "E"]);
+  assert.deepEqual(result.rows.map((row) => row.result.payout), [300, 500, 100]);
+  assert.deepEqual(result.rows.map((row) => row.fromFile), [[], ["rate"], ["cap"]]);
+  assert.equal(result.rows[1].deal.rate, 50);
+  assert.equal(result.skipped, 2);
+  assert.deepEqual(result.problems, [
+    { index: 2, partner: "C", reason: "the share rate is over 100%" },
+    { index: 3, partner: "D", reason: "the revenue is not a usable amount, the cap is negative" },
+  ]);
+  near(result.totals.payout, 900);
 });

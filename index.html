@@ -141,7 +141,7 @@
         <h2 id="batch-title">3. Payouts for every partner</h2>
         <p class="help">
           Upload a CSV with one row per partner and a revenue column. Each partner's payout is
-          worked out under the deal above.
+          worked out under the deal above, or under that partner's own terms if the file has them.
         </p>
         <label id="drop" class="drop" for="file">
           <span class="drop-title">Drop a CSV here, or click to choose one</span>
@@ -165,6 +165,34 @@
               <select id="col-revenue"></select>
             </div>
           </div>
+          <h3 class="spaced">Terms per partner, if the file has them</h3>
+          <p class="help">
+            Each of these is optional. A blank cell uses the deal above. A partner with its own
+            share rate is paid that flat rate, not the tiers above. Tiers cannot be set in the
+            file. The proposed deal, when you compare, is applied to every partner as it is.
+          </p>
+          <div class="columns columns-terms">
+            <div class="field">
+              <label for="col-rate">Share rate column (%)</label>
+              <select id="col-rate"></select>
+            </div>
+            <div class="field">
+              <label for="col-deductions">Deductions column (%)</label>
+              <select id="col-deductions"></select>
+            </div>
+            <div class="field">
+              <label for="col-guarantee">Minimum guarantee column ($)</label>
+              <select id="col-guarantee"></select>
+            </div>
+            <div class="field">
+              <label for="col-cap">Cap column ($)</label>
+              <select id="col-cap"></select>
+            </div>
+            <div class="field">
+              <label for="col-threshold">Payout threshold column ($)</label>
+              <select id="col-threshold"></select>
+            </div>
+          </div>
           <dl class="stats stats-wide">
             <div>
               <dt>Partners</dt>
@@ -184,6 +212,11 @@
             </div>
           </dl>
           <p id="batch-note" class="help"></p>
+          <div id="batch-problems" hidden>
+            <h3 class="spaced">Skipped rows</h3>
+            <ul id="problem-rows" class="problems"></ul>
+            <p id="problem-more" class="help" hidden></p>
+          </div>
           <div class="actions">
             <button type="button" id="export" class="button">Download payouts as CSV</button>
           </div>

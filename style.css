@@ -212,6 +212,12 @@ a:focus-visible {
   }
 }
 
+@media (min-width: 900px) {
+  .columns-terms {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
 .field {
   min-width: 0;
 }
@@ -514,6 +520,14 @@ thead th {
 th:first-child,
 td:first-child {
   min-width: 0;
+}
+
+.problems {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--warn);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
 }
 
 #more {

@@ -7,6 +7,15 @@
   var MAX_BYTES = 20 * 1024 * 1024;
   var MAX_ROWS = 50000;
   var PAGE = 100;
+  var MAX_PROBLEMS = 20;
+  // The optional columns that give one partner its own terms.
+  var TERM_COLUMNS = [
+    { name: "rate", id: "col-rate", label: "share rate", patterns: [/^(rev(enue)?\s*)?(share|commission)(\s*rate)?\s*(%|\(%\)|percent|pct)?$/i, /share\s*rate|rev(enue)?\s*share|commission/i] },
+    { name: "deductions", id: "col-deductions", label: "deductions", patterns: [/deductions?\s*(%|\(%\)|percent|pct|rate)/i, /^(deductions?|fees?)$/i] },
+    { name: "guarantee", id: "col-guarantee", label: "guarantee", patterns: [/guarantee/i] },
+    { name: "cap", id: "col-cap", label: "cap", patterns: [/\bcap\b/i, /^max(imum)?(\s*payout)?$/i] },
+    { name: "threshold", id: "col-threshold", label: "threshold", patterns: [/threshold/i, /^min(imum)?\s*payout$/i] },
+  ];
 
   var whole = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
   var cents = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
@@ -502,12 +511,21 @@
 
     var partnerGuess = guess(parsed.headers, [/^(partner|publisher|affiliate|creator)(\s*name)?$/i, /partner|publisher|affiliate|creator/i, /name|account/i]);
     var revenueGuess = guess(parsed.headers, [/^(gross\s*)?revenue$/i, /gross/i, /revenue|sales|gmv/i, /amount|total/i]);
-    [
-      ["col-partner", partnerGuess === -1 ? 0 : partnerGuess],
-      ["col-revenue", revenueGuess === -1 ? parsed.headers.length - 1 : revenueGuess],
-    ].forEach(function (item) {
+    var picks = [
+      ["col-partner", partnerGuess === -1 ? 0 : partnerGuess, false],
+      ["col-revenue", revenueGuess === -1 ? parsed.headers.length - 1 : revenueGuess, false],
+    ];
+    TERM_COLUMNS.forEach(function (column) {
+      picks.push([column.id, guess(parsed.headers, column.patterns), true]);
+    });
+    picks.forEach(function (item) {
       var node = byId(item[0]);
       node.textContent = "";
+      if (item[2]) {
+        var none = make("option", "", "Not in the file");
+        none.value = "-1";
+        node.appendChild(none);
+      }
       parsed.headers.forEach(function (header, index) {
         var option = make("option", "", header);
         option.value = String(index);
@@ -546,6 +564,29 @@
     return "Pay";
   }
 
+  // The terms one partner got, as short text.
+  function termsText(deal) {
+    var parts = [deal.model === "flat" ? percent(deal.rate) + " share" : "Tiers"];
+    if (deal.deductions > 0) parts.push(percent(deal.deductions) + " deductions");
+    if (deal.guarantee > 0) parts.push(money(deal.guarantee) + " guarantee");
+    if (deal.cap !== null) parts.push(money(deal.cap) + " cap");
+    if (deal.threshold > 0) parts.push(money(deal.threshold) + " threshold");
+    return parts.join(", ");
+  }
+
+  // Which of a partner's terms came from the file, as short text.
+  function fromFileText(names) {
+    if (names.length === 0) return "None";
+    var text = TERM_COLUMNS.filter(function (column) {
+      return names.indexOf(column.name) !== -1;
+    })
+      .map(function (column) {
+        return column.label;
+      })
+      .join(", ");
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
   function renderBatch() {
     var file = state.file;
     state.batch = null;
@@ -557,12 +598,34 @@
 
     var partnerColumn = Number(byId("col-partner").value);
     var revenueColumn = Number(byId("col-revenue").value);
+    var termColumns = TERM_COLUMNS.map(function (column) {
+      return { name: column.name, index: Number(byId(column.id).value) };
+    }).filter(function (column) {
+      return column.index !== -1;
+    });
+    var ownTerms = termColumns.length > 0;
     var rows = file.rows.map(function (row) {
-      return { partner: row[partnerColumn], gross: RevShare.parseAmount(row[revenueColumn]) };
+      var item = { partner: row[partnerColumn], gross: RevShare.parseAmount(row[revenueColumn]) };
+      if (ownTerms) {
+        item.terms = {};
+        termColumns.forEach(function (column) {
+          item.terms[column.name] = row[column.index];
+        });
+      }
+      return item;
     });
     var batch = RevShare.batch(state.current, rows);
-    var proposed = state.proposed ? RevShare.batch(state.proposed, rows) : null;
-    state.batch = { current: batch, proposed: proposed };
+    // The proposed deal is applied to every partner as it is on the page.
+    var proposed = null;
+    if (state.proposed) {
+      proposed = { rows: [], payout: 0 };
+      batch.rows.forEach(function (item) {
+        var next = RevShare.calculate(state.proposed, item.result.gross);
+        proposed.rows.push(next);
+        proposed.payout += next.payout;
+      });
+    }
+    state.batch = { current: batch, proposed: proposed, ownTerms: ownTerms };
 
     var totals = batch.totals;
     byId("batch-partners").textContent = count.format(totals.partners);
@@ -571,21 +634,38 @@
     byId("batch-keep").textContent = money(totals.keep);
 
     var notes = [];
+    if (ownTerms) {
+      var withOwn = batch.rows.filter(function (item) {
+        return item.fromFile.length > 0;
+      }).length;
+      notes.push(plural(withOwn, "partner") + (withOwn === 1 ? " has" : " have") + " terms from the file. The rest use the deal on the page.");
+    }
     if (totals.heldPartners > 0) {
       notes.push(money(totals.held) + " is held for " + plural(totals.heldPartners, "partner") + " under the payout threshold, so " + money(totals.payable) + " is paid now.");
     }
     if (proposed) {
-      notes.push("Under the proposed deal the total payout is " + money(proposed.totals.payout) + " (" + signedMoney(proposed.totals.payout - totals.payout) + ").");
+      notes.push("Under the proposed deal the total payout is " + money(proposed.payout) + " (" + signedMoney(proposed.payout - totals.payout) + ").");
     }
     if (batch.skipped > 0) {
-      notes.push(plural(batch.skipped, "row") + (batch.skipped === 1 ? " was" : " were") + " skipped because the revenue was not a usable amount.");
+      notes.push(plural(batch.skipped, "row") + (batch.skipped === 1 ? " was" : " were") + " skipped. The reasons are listed below.");
     }
     if (file.truncated) notes.push("Only the first " + count.format(MAX_ROWS) + " rows were read.");
     byId("batch-note").textContent = notes.join(" ");
 
+    // Row numbers match the file in a spreadsheet, where the header is row 1.
+    var problems = byId("problem-rows");
+    problems.textContent = "";
+    batch.problems.slice(0, MAX_PROBLEMS).forEach(function (problem) {
+      problems.appendChild(make("li", "", "Row " + count.format(problem.index + 2) + ", " + (problem.partner || "no name") + ": " + problem.reason + "."));
+    });
+    byId("batch-problems").hidden = batch.skipped === 0;
+    byId("problem-more").hidden = batch.skipped <= MAX_PROBLEMS;
+    byId("problem-more").textContent = "And " + plural(batch.skipped - MAX_PROBLEMS, "more row") + ".";
+
     var head = byId("batch-head");
     head.textContent = "";
     var titles = ["Partner", "Gross revenue", "Payout", "Effective rate", "Status"];
+    if (ownTerms) titles.push("Terms", "Terms from the file");
     if (proposed) titles.push("Proposed payout", "Change");
     titles.forEach(function (title) {
       head.appendChild(make("th", "", title));
@@ -600,8 +680,12 @@
       row.appendChild(make("td", "", money(item.result.payout)));
       row.appendChild(make("td", "", percent(item.result.effectiveRate)));
       row.appendChild(make("td", "", status(item.result)));
+      if (ownTerms) {
+        row.appendChild(make("td", "", termsText(item.deal)));
+        row.appendChild(make("td", "", fromFileText(item.fromFile)));
+      }
       if (proposed) {
-        var next = proposed.rows[index].result;
+        var next = proposed.rows[index];
         row.appendChild(make("td", "", money(next.payout)));
         row.appendChild(make("td", "", signedMoney(next.payout - item.result.payout)));
       }
@@ -622,10 +706,12 @@
     if (!state.batch) return;
     var proposed = state.batch.proposed;
     var header = ["Partner", "Gross revenue", "Deductions", "Net revenue", "Payout", "Paid now", "Held", "Effective rate %", "Status"];
+    header.push("Share type", "Share rate %", "Deductions %", "Minimum guarantee", "Cap", "Payout threshold", "Terms from the file");
     if (proposed) header.push("Proposed payout", "Change");
     var rows = [header];
     state.batch.current.rows.forEach(function (item, index) {
       var result = item.result;
+      var deal = item.deal;
       var line = [
         item.partner,
         cents2(result.gross),
@@ -636,9 +722,16 @@
         cents2(result.held),
         cents2(result.effectiveRate),
         status(result),
+        deal.model === "flat" ? "Flat" : "Tiers",
+        deal.model === "flat" ? deal.rate : "",
+        deal.deductions,
+        deal.guarantee,
+        deal.cap === null ? "" : deal.cap,
+        deal.threshold,
+        fromFileText(item.fromFile),
       ];
       if (proposed) {
-        var next = proposed.rows[index].result;
+        var next = proposed.rows[index];
         line.push(cents2(next.payout), cents2(next.payout - result.payout));
       }
       rows.push(line);
@@ -687,12 +780,18 @@
   byId("sample").addEventListener("click", function () {
     loadText(window.RevShareSample.text, window.RevShareSample.name);
   });
-  ["col-partner", "col-revenue"].forEach(function (id) {
-    byId(id).addEventListener("change", function () {
-      state.shown = PAGE;
-      renderBatch();
+  ["col-partner", "col-revenue"]
+    .concat(
+      TERM_COLUMNS.map(function (column) {
+        return column.id;
+      }),
+    )
+    .forEach(function (id) {
+      byId(id).addEventListener("change", function () {
+        state.shown = PAGE;
+        renderBatch();
+      });
     });
-  });
   byId("more").addEventListener("click", function () {
     state.shown += PAGE;
     renderBatch();
