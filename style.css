@@ -530,6 +530,107 @@ td:first-child {
   overflow-wrap: anywhere;
 }
 
+/* The revenue chart. Its colors follow the page, light or dark. Each line also
+   has its own dash pattern, so the chart does not rely on color. */
+.chart {
+  margin-top: 1rem;
+}
+
+.chart svg {
+  display: block;
+  max-width: 100%;
+}
+
+.chart-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.chart-zero {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+
+.chart-tick,
+.chart-label {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-label {
+  fill: var(--text);
+}
+
+.chart-line {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.chart-payout {
+  stroke: var(--accent);
+}
+
+.chart-keep {
+  stroke: var(--live);
+  stroke-dasharray: 9 5;
+}
+
+.chart-payout.chart-proposed {
+  stroke-dasharray: 1 5;
+  stroke-linecap: round;
+}
+
+.chart-keep.chart-proposed {
+  stroke-dasharray: 12 4 2 4;
+}
+
+.chart-mark {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.chart-mark-entered {
+  stroke: var(--text);
+  stroke-dasharray: none;
+}
+
+.chart-point {
+  fill: var(--surface);
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.25rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.legend svg {
+  flex: none;
+}
+
+.marks {
+  margin: 0;
+  padding-left: 1.4rem;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
 #more {
   margin-top: 1rem;
 }

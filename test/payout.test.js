@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validateDeal, settle, calculate, compare, batch, rowDeal, parseAmount } = require("../payout.js");
+const { validateDeal, settle, calculate, compare, sensitivity, batch, rowDeal, parseAmount } = require("../payout.js");
 
 const flat = (over) => Object.assign({ model: "flat", rate: 30, deductions: 0, guarantee: 0, cap: null, threshold: 0 }, over);
 const tiered = (over) =>
@@ -292,4 +292,67 @@ test("batch reads a held balance from each row and totals what is carried forwar
   assert.deepEqual(result.problems.map((problem) => problem.reason), ["the held balance is negative", "the held balance is not a number"]);
   // What came in plus what was earned equals what was paid plus what is carried.
   near(result.totals.balance + result.totals.payout, result.totals.payable + result.totals.carry);
+});
+
+const kinds = (series) => series.marks.map((mark) => mark.kind);
+const markAt = (series, kind) => series.marks.find((mark) => mark.kind === kind);
+
+test("the sensitivity series runs from zero to twice the entered revenue", () => {
+  const series = sensitivity(flat({ deductions: 5 }), 40000);
+  assert.equal(series.max, 80000);
+  assert.equal(series.points[0].gross, 0);
+  assert.equal(series.points[series.points.length - 1].gross, 80000);
+  assert.ok(series.points.length >= 101);
+  for (let i = 1; i < series.points.length; i++) assert.ok(series.points[i].gross > series.points[i - 1].gross);
+  assert.deepEqual(kinds(series), ["entered"]);
+  near(series.marks[0].payout, 11400);
+  near(series.marks[0].keep, 26600);
+  assert.deepEqual(series.samples.map((point) => point.gross), [0, 20000, 40000, 60000, 80000]);
+  near(series.samples[4].payout, 22800);
+  near(series.samples[4].keep, 53200);
+});
+
+test("the series still has a range when the entered revenue is zero", () => {
+  const series = sensitivity(flat(), 0);
+  assert.equal(series.max, 10000);
+  near(series.samples[4].payout, 3000);
+  assert.equal(sensitivity(flat(), 400, { max: 2000, steps: 10 }).points.length, 11);
+});
+
+test("tier boundaries are marked in gross revenue, inside the range only", () => {
+  const series = sensitivity(tiered({ deductions: 5 }), 40000);
+  assert.deepEqual(kinds(series), ["tier", "entered", "tier"]);
+  near(series.marks[0].gross, 10000 / 0.95);
+  near(series.marks[0].payout, 2000);
+  near(series.marks[2].gross, 50000 / 0.95);
+  near(series.marks[2].payout, 14000);
+  assert.deepEqual(kinds(sensitivity(tiered(), 12000)), ["tier", "entered"]);
+  assert.ok(series.points.some((point) => Math.abs(point.gross - 10000 / 0.95) < 1e-6));
+});
+
+test("whole tiers put a jump in the series right after each boundary", () => {
+  const series = sensitivity(tiered({ tierMode: "whole" }), 10000);
+  const at = series.points.findIndex((point) => point.gross === 10000);
+  near(series.points[at].payout, 2000);
+  assert.ok(series.points[at + 1].gross - 10000 < 0.05);
+  near(series.points[at + 1].payout, 3000);
+});
+
+test("the points where the guarantee stops and the cap starts are marked", () => {
+  const series = sensitivity(flat({ guarantee: 1000, cap: 5000 }), 10000);
+  assert.deepEqual(kinds(series), ["guarantee-end", "entered", "cap-start"]);
+  near(markAt(series, "guarantee-end").gross, 1000 / 0.3);
+  near(markAt(series, "guarantee-end").payout, 1000);
+  near(markAt(series, "cap-start").gross, 5000 / 0.3);
+  near(markAt(series, "cap-start").payout, 5000);
+  near(markAt(series, "cap-start").keep, 5000 / 0.3 - 5000);
+  // The bend is in the line too, so the chart turns at the right place.
+  assert.ok(series.points.some((point) => Math.abs(point.gross - 1000 / 0.3) < 0.01));
+  assert.equal(series.points[0].payout, 1000);
+  assert.equal(series.points[0].keep, -1000);
+});
+
+test("a guarantee or cap that never changes inside the range gets no mark", () => {
+  assert.deepEqual(kinds(sensitivity(flat({ guarantee: 50000 }), 10000)), ["entered"]);
+  assert.deepEqual(kinds(sensitivity(flat({ cap: 50000 }), 10000)), ["entered"]);
 });

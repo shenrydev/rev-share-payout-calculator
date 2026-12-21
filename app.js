@@ -23,6 +23,8 @@
   var whole = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
   var cents = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
   var count = new Intl.NumberFormat("en-US");
+  var compact = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 });
+  var SVG = "http://www.w3.org/2000/svg";
 
   function byId(id) {
     return document.getElementById(id);
@@ -31,6 +33,16 @@
   function make(tag, className, text) {
     var node = document.createElement(tag);
     if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  // Builds one SVG node. Attributes are set one by one, never from markup.
+  function svg(tag, attributes, text) {
+    var node = document.createElementNS(SVG, tag);
+    Object.keys(attributes || {}).forEach(function (name) {
+      node.setAttribute(name, String(attributes[name]));
+    });
     if (text !== undefined) node.textContent = text;
     return node;
   }
@@ -263,6 +275,8 @@
     balance: 0,
     result: null,
     comparison: null,
+    series: null,
+    chartWidth: 0,
     file: null,
     batch: null,
     shown: PAGE,
@@ -418,6 +432,207 @@
     return byId("compare-on").checked;
   }
 
+  // Section 3: the chart of payout and what you keep across revenue.
+  var MARK_NAMES = {
+    entered: ["Entered", "Revenue you entered"],
+    tier: ["Tier", "Tier boundary"],
+    "guarantee-end": ["Guarantee ends", "The guarantee stops setting the payout"],
+    "guarantee-start": ["Guarantee starts", "The guarantee starts setting the payout"],
+    "cap-start": ["Cap starts", "The cap starts setting the payout"],
+    "cap-end": ["Cap ends", "The cap stops setting the payout"],
+  };
+  var LINES = [
+    { key: "payout", proposed: false, className: "chart-line chart-payout", label: "Partner payout" },
+    { key: "keep", proposed: false, className: "chart-line chart-keep", label: "You keep" },
+    { key: "payout", proposed: true, className: "chart-line chart-payout chart-proposed", label: "Partner payout, proposed deal" },
+    { key: "keep", proposed: true, className: "chart-line chart-keep chart-proposed", label: "You keep, proposed deal" },
+  ];
+
+  // A round step that cuts the span into about the wanted number of parts.
+  function roundStep(span, parts) {
+    var raw = span / parts;
+    var power = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10));
+    var unit = raw / power;
+    return (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * power;
+  }
+
+  // Every marked point of both deals, in rising order of revenue.
+  function chartMarks() {
+    var marks = state.series.current.marks.map(function (mark) {
+      return { mark: mark, proposed: false };
+    });
+    if (state.series.proposed) {
+      state.series.proposed.marks.forEach(function (mark) {
+        if (mark.kind !== "entered") marks.push({ mark: mark, proposed: true });
+      });
+    }
+    marks.sort(function (a, b) {
+      return a.mark.gross - b.mark.gross;
+    });
+    return marks;
+  }
+
+  function drawChart() {
+    var box = byId("chart");
+    var series = state.series;
+    if (!series) return;
+    var width = Math.max(280, Math.floor(box.clientWidth) || 640);
+    state.chartWidth = width;
+    var wide = width >= 600;
+    var height = wide ? 340 : 260;
+    var shown = LINES.filter(function (line) {
+      return !line.proposed || series.proposed;
+    });
+    var marks = chartMarks();
+
+    // Mark labels sit in rows above the plot. A label moves down a row when
+    // it would run into the one before it. Narrow charts show numbers only.
+    // The numbers match the list of marked points under the chart.
+    var left = 52;
+    var right = 14;
+    var plotWidth = width - left - right;
+    var max = series.current.max;
+    function x(value) {
+      return left + (value / max) * plotWidth;
+    }
+    var rowEnds = [];
+    var labels = marks.map(function (item, index) {
+      var name = MARK_NAMES[item.mark.kind][0];
+      if (item.proposed) name = "Proposed " + name.toLowerCase();
+      var text = wide ? index + 1 + ". " + name : String(index + 1);
+      var half = (text.length * 6.2) / 2 + 4;
+      var center = Math.min(width - right - half, Math.max(left + half, x(item.mark.gross)));
+      var row = 0;
+      while (rowEnds[row] !== undefined && rowEnds[row] > center - half) row++;
+      rowEnds[row] = center + half;
+      return { text: text, center: center, row: row };
+    });
+    var top = 8 + Math.max(1, rowEnds.length) * 14;
+    var bottom = height - 28;
+
+    var low = 0;
+    var high = 0;
+    shown.forEach(function (line) {
+      (line.proposed ? series.proposed : series.current).points.forEach(function (point) {
+        low = Math.min(low, point[line.key]);
+        high = Math.max(high, point[line.key]);
+      });
+    });
+    if (high === low) high = low + 1;
+    var step = roundStep(high - low, wide ? 5 : 4);
+    low = Math.floor(low / step) * step;
+    high = Math.ceil(high / step) * step;
+    function y(value) {
+      return bottom - ((value - low) / (high - low)) * (bottom - top);
+    }
+    function place(value) {
+      return Math.round(value * 10) / 10;
+    }
+
+    var entered = series.current.marks.filter(function (mark) {
+      return mark.kind === "entered";
+    })[0];
+    var chart = svg("svg", { width: width, height: height, viewBox: "0 0 " + width + " " + height, role: "img", "aria-labelledby": "chart-name chart-text" });
+    var name = svg("title", { id: "chart-name" }, "Partner payout and what you keep, by gross revenue per month");
+    var text = "Gross revenue runs from " + money(0) + " to " + money(max) + ".";
+    if (entered) {
+      text += " At " + money(entered.gross) + " the partner payout is " + money(entered.payout) + " and you keep " + money(entered.keep) + ".";
+    }
+    text += " The marked points and a table of the same numbers follow the chart.";
+    chart.appendChild(name);
+    chart.appendChild(svg("desc", { id: "chart-text" }, text));
+
+    for (var tick = low; tick <= high + step / 2; tick += step) {
+      chart.appendChild(svg("line", { class: tick === 0 ? "chart-zero" : "chart-grid", x1: left, x2: width - right, y1: place(y(tick)), y2: place(y(tick)) }));
+      chart.appendChild(svg("text", { class: "chart-tick", x: left - 6, y: place(y(tick) + 4), "text-anchor": "end" }, compact.format(tick)));
+    }
+    var parts = wide ? 4 : 2;
+    for (var part = 0; part <= parts; part++) {
+      var at = (max * part) / parts;
+      var anchor = part === 0 ? "start" : part === parts ? "end" : "middle";
+      chart.appendChild(svg("text", { class: "chart-tick", x: place(x(at)), y: height - 8, "text-anchor": anchor }, compact.format(at)));
+    }
+
+    marks.forEach(function (item, index) {
+      var label = labels[index];
+      var markX = place(x(item.mark.gross));
+      var labelY = 12 + label.row * 14;
+      chart.appendChild(svg("line", { class: item.mark.kind === "entered" ? "chart-mark chart-mark-entered" : "chart-mark", x1: markX, x2: markX, y1: labelY + 4, y2: bottom }));
+      chart.appendChild(svg("text", { class: "chart-label", x: place(label.center), y: labelY, "text-anchor": "middle" }, label.text));
+    });
+
+    shown.forEach(function (line) {
+      var points = (line.proposed ? series.proposed : series.current).points;
+      var path = points
+        .map(function (point, index) {
+          return (index === 0 ? "M" : "L") + place(x(point.gross)) + " " + place(y(point[line.key]));
+        })
+        .join(" ");
+      chart.appendChild(svg("path", { class: line.className, d: path }));
+    });
+
+    // A dot on the payout line at each marked point, and on both lines at the
+    // revenue entered.
+    marks.forEach(function (item) {
+      chart.appendChild(svg("circle", { class: "chart-point", cx: place(x(item.mark.gross)), cy: place(y(item.mark.payout)), r: 3.5 }));
+      if (item.mark.kind === "entered") {
+        chart.appendChild(svg("circle", { class: "chart-point", cx: place(x(item.mark.gross)), cy: place(y(item.mark.keep)), r: 3.5 }));
+      }
+    });
+
+    box.textContent = "";
+    box.appendChild(chart);
+  }
+
+  function renderChart() {
+    var series = state.series;
+    var shown = LINES.filter(function (line) {
+      return !line.proposed || series.proposed;
+    });
+    drawChart();
+
+    var legend = byId("chart-legend");
+    legend.textContent = "";
+    shown.forEach(function (line) {
+      var item = make("li");
+      var sample = svg("svg", { width: 44, height: 10, viewBox: "0 0 44 10", "aria-hidden": "true" });
+      sample.appendChild(svg("path", { class: line.className, d: "M2 5 L42 5" }));
+      item.appendChild(sample);
+      item.appendChild(make("span", "", line.label));
+      legend.appendChild(item);
+    });
+
+    var list = byId("chart-marks");
+    list.textContent = "";
+    chartMarks().forEach(function (item) {
+      var mark = item.mark;
+      var text = MARK_NAMES[mark.kind][1] + (item.proposed ? ", proposed deal" : "") + ": " + money(mark.gross) + " gross revenue.";
+      text += " Payout " + money(mark.payout) + ", you keep " + money(mark.keep) + (item.proposed ? " under the proposed deal." : ".");
+      list.appendChild(make("li", "", text));
+    });
+
+    var head = byId("chart-head");
+    head.textContent = "";
+    var titles = ["Gross revenue", "Partner payout", "You keep"];
+    if (series.proposed) titles.push("Proposed payout", "Proposed, you keep");
+    titles.forEach(function (title) {
+      head.appendChild(make("th", "", title));
+    });
+    var body = byId("chart-rows");
+    body.textContent = "";
+    series.current.samples.forEach(function (sample, index) {
+      var row = make("tr");
+      row.appendChild(make("td", "", money(sample.gross)));
+      row.appendChild(make("td", "", money(sample.payout)));
+      row.appendChild(make("td", "", money(sample.keep)));
+      if (series.proposed) {
+        row.appendChild(make("td", "", money(series.proposed.samples[index].payout)));
+        row.appendChild(make("td", "", money(series.proposed.samples[index].keep)));
+      }
+      body.appendChild(row);
+    });
+  }
+
   // Recalculates everything from the form. Results that no longer match the
   // form are dimmed until the inputs are valid again.
   function update() {
@@ -452,6 +667,15 @@
     byId("compare-results").classList.toggle("stale", comparing() && !canCompare);
     state.comparison = canCompare ? RevShare.compare(state.current, state.proposed, gross) : null;
     if (canCompare) renderComparison();
+
+    byId("sensitivity").classList.toggle("stale", !valid);
+    if (valid) {
+      state.series = {
+        current: RevShare.sensitivity(state.current, gross),
+        proposed: canCompare ? RevShare.sensitivity(state.proposed, gross) : null,
+      };
+      renderChart();
+    }
 
     renderBatch();
   }
@@ -847,6 +1071,15 @@
       event.preventDefault();
     });
   });
+
+  // The chart is drawn at the width of its box, so it is redrawn when that changes.
+  if (window.ResizeObserver) {
+    new ResizeObserver(function () {
+      if (Math.max(280, Math.floor(byId("chart").clientWidth)) !== state.chartWidth) drawChart();
+    }).observe(byId("chart"));
+  } else {
+    window.addEventListener("resize", drawChart);
+  }
 
   update();
 })();

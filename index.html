@@ -159,8 +159,31 @@
         </div>
       </section>
 
+      <section id="sensitivity" class="panel" aria-labelledby="chart-title">
+        <h2 id="chart-title">3. What happens as revenue changes</h2>
+        <p class="help">
+          Partner payout and what you keep, for gross revenue from zero up to twice the amount
+          you entered. The lines bend at tier boundaries and where the guarantee or the cap
+          takes over. The proposed deal is drawn too when the comparison is on. A held balance
+          is not part of this chart.
+        </p>
+        <div id="chart" class="chart"></div>
+        <ul id="chart-legend" class="legend"></ul>
+        <h3 class="spaced">Marked points</h3>
+        <ol id="chart-marks" class="marks"></ol>
+        <h3 class="spaced">The same numbers as a table</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr id="chart-head"></tr>
+            </thead>
+            <tbody id="chart-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
       <section class="panel" aria-labelledby="batch-title">
-        <h2 id="batch-title">3. Payouts for every partner</h2>
+        <h2 id="batch-title">4. Payouts for every partner</h2>
         <p class="help">
           Upload a CSV with one row per partner and a revenue column. Each partner's payout is
           worked out under the deal above, or under that partner's own terms if the file has them.

@@ -249,6 +249,93 @@
     };
   }
 
+  // Works out the payout and what you keep across a range of gross revenue,
+  // for a chart. The deal must be valid.
+  // gross: the revenue entered. The range runs from 0 to twice that, or to
+  // 10,000 when it is 0. options.max sets another top. options.steps sets
+  // how many even steps the range is cut into. The default is 100.
+  // Returns:
+  //   max: the top of the range
+  //   points: [{ gross, payout, keep, adjustment }] in rising order of gross.
+  //           Holds the even steps plus every point where the lines bend.
+  //   marks: [{ kind, gross, payout, keep }] in rising order of gross. kind is
+  //          "entered" for the revenue entered, "tier" for a tier boundary,
+  //          and "guarantee-end", "guarantee-start", "cap-start", or "cap-end"
+  //          for where the guarantee or the cap starts or stops setting the
+  //          payout. Tier boundaries are turned from net into gross revenue.
+  //   samples: five points, at 0, 25, 50, 75, and 100 percent of max
+  function sensitivity(deal, gross, options) {
+    var max = options && options.max ? options.max : Math.min(MAX_MONEY, gross > 0 ? gross * 2 : 10000);
+    var steps = options && options.steps ? options.steps : 100;
+
+    function point(value) {
+      var result = calculate(deal, value);
+      return { gross: value, payout: result.payout, keep: result.keep, adjustment: result.adjustment };
+    }
+    function mark(kind, value) {
+      var at = point(value);
+      return { kind: kind, gross: value, payout: at.payout, keep: at.keep };
+    }
+
+    var values = [];
+    for (var i = 0; i <= steps; i++) values.push((max * i) / steps);
+    var marks = [];
+    if (gross <= max) {
+      values.push(gross);
+      marks.push(mark("entered", gross));
+    }
+    var left = 1 - deal.deductions / 100;
+    if (deal.model === "tiered" && left > 0) {
+      deal.tiers.forEach(function (tier) {
+        if (tier.upTo === null || tier.upTo / left > max) return;
+        var boundary = tier.upTo / left;
+        values.push(boundary);
+        // With whole tiers the payout jumps just past the boundary.
+        if (deal.tierMode === "whole") values.push(Math.min(max, boundary + max / 1e6));
+        marks.push(mark("tier", boundary));
+      });
+    }
+    values.sort(function (a, b) {
+      return a - b;
+    });
+
+    var points = [];
+    values.forEach(function (value) {
+      var next = point(value);
+      var previous = points[points.length - 1];
+      if (previous && previous.gross === value) return;
+      if (previous && previous.adjustment !== next.adjustment) {
+        // The guarantee or the cap starts or stops between these two points.
+        var low = previous.gross;
+        var high = value;
+        for (var n = 0; n < 50; n++) {
+          var middle = (low + high) / 2;
+          if (point(middle).adjustment === previous.adjustment) low = middle;
+          else high = middle;
+        }
+        var kind = "guarantee-start";
+        if (next.adjustment === "cap") kind = "cap-start";
+        else if (previous.adjustment === "guarantee") kind = "guarantee-end";
+        else if (previous.adjustment === "cap") kind = "cap-end";
+        marks.push(mark(kind, high));
+        if (high > previous.gross && high < value) points.push(point(high));
+      }
+      points.push(next);
+    });
+    marks.sort(function (a, b) {
+      return a.gross - b.gross;
+    });
+
+    return {
+      max: max,
+      points: points,
+      marks: marks,
+      samples: [0, 0.25, 0.5, 0.75, 1].map(function (part) {
+        return point(max * part);
+      }),
+    };
+  }
+
   // Reads an amount as people type it: "$12,500.50", " 1200 ", "(300)".
   // Returns NaN for anything that is not a plain amount.
   function parseAmount(value) {
@@ -366,6 +453,7 @@
     settle: settle,
     calculate: calculate,
     compare: compare,
+    sensitivity: sensitivity,
     rowDeal: rowDeal,
     batch: batch,
     parseAmount: parseAmount,
