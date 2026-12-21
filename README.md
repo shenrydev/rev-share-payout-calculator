@@ -19,13 +19,16 @@ Everything runs in your browser. Your deal terms and partner revenue are never u
 - **Compares two deals:** put a proposed deal next to the current one. See the change per month and per year.
 - **Finds the break-even:** how much revenue the new deal needs before you, and the partner, are no worse off than today.
 - **Charts the deal across revenue:** see the payout and what you keep from zero to twice the revenue you entered, with tier boundaries and the points where the guarantee and the cap take over marked.
-- **Runs the whole partner list:** upload a CSV with one row per partner. Get each payout, who is held under the threshold, and the totals.
-- **Reads each partner's own terms:** the CSV can carry a share rate, deductions, guarantee, cap, threshold, and held balance per partner. Blank cells use the deal on the page.
-- **Reports bad rows:** a row with a value it cannot use is skipped and listed with its row number and the reason.
+- **Runs the whole partner list:** upload a CSV of partners and revenue. Get each payout, who is held under the threshold, and the totals.
+- **Reads each partner's own terms:** the CSV can carry a share rate or tiers, deductions, guarantee, cap, threshold, and held balance per partner. Blank cells use the deal on the page.
+- **Reads tiers per partner:** one cell such as `20% to 10000; 30% to 50000; 40% above` gives that partner its own tiers.
+- **Adds up rows for the same partner:** for files with one row per product or per invoice. The guarantee, cap, threshold, and held balance then apply once per partner.
+- **Reports bad rows:** a row with a value it cannot use is skipped and listed with its row number and the reason. So is a partner whose rows carry different terms.
 - **Exports the payout sheet:** download a CSV with payout, amount paid now, amount held, the balance to carry forward, the terms used, and status for every partner.
+- **Makes a statement per partner:** a plain view of how one partner's payout was worked out, to print or save as a PDF from the print dialog. One more download holds every partner's statement.
 - **Copies a summary:** one click gives you plain text for an email or a deal note.
 
-Press **Try it with sample data** on the page to see the partner list work on made-up partners first.
+Press **Try it with sample data** on the page to see the partner list work on made-up partners first. The sample has partners with their own terms, one with its own tiers, one split over two rows, and two rows that are skipped. [What the sample shows](#what-the-sample-shows) has the numbers.
 
 ## Use it
 
@@ -109,9 +112,10 @@ When you compare two deals, the calculator searches for the lowest gross revenue
 
 ### Payouts for every partner
 
-The CSV needs one row per partner, a name column, and a revenue column. The page guesses both and you can change them. Comma, semicolon, tab, and pipe separated files all work, up to 20 MB and 50,000 rows.
+The CSV needs a partner name column and a revenue column. The page guesses both and you can change them. Comma, semicolon, tab, and pipe separated files all work, up to 20 MB and 50,000 rows.
 
 - Amounts such as `$84,200.00` and `84200` are both read.
+- Each row is its own payout unless you choose to add up rows for the same partner. See [Several rows for one partner](#several-rows-for-one-partner).
 - If you turn on the comparison, each partner also gets the proposed payout and the change. The proposed deal is applied to every partner as it is on the page.
 
 #### Terms per partner
@@ -121,6 +125,7 @@ The file can carry any of these optional columns. The page guesses them from the
 | Column picker | What the cell holds | Example |
 |---|---|---|
 | Share rate column (%) | A flat share of net revenue, 0 to 100 | `35%` or `35` |
+| Tiers column | This partner's own tiers, written as text | `20% to 10000; 30% to 50000; 40% above` |
 | Deductions column (%) | Percent taken off gross revenue, 0 to 100 | `2%` |
 | Minimum guarantee column ($) | The least this partner is paid | `$10,000` |
 | Cap column ($) | The most this partner is paid | `25000` |
@@ -129,25 +134,113 @@ The file can carry any of these optional columns. The page guesses them from the
 
 - A blank cell uses the deal on the page for that term.
 - Write rates as percents: `35` or `35%`. A rate between 0 and 1 with no percent sign, such as `0.35`, could be a fraction, so that row is skipped and listed with the reason. Write `0.35%` if you mean under 1%.
-- Tiers stay on the page. A partner with its own share rate is paid that flat rate, not the page's tiers.
+- A partner with its own share rate is paid that flat rate, not the page's tiers.
+- A partner with its own tiers is paid those tiers, not the page's rate or tiers.
+- A row with both a share rate and tiers is skipped and listed. The page does not pick one.
 - A blank held balance means none.
+- The tiers column is picked for you only when its header is `Tiers`, `Share tiers`, `Rate tiers`, or `Payout tiers`. Pick it yourself for any other header.
 - The results table and the download show the terms each partner got and which of them came from the file.
+
+#### Tiers per partner
+
+A tiers cell lists the tiers in rising order, with a semicolon between them.
+
+| Part | How to write it | Example |
+|---|---|---|
+| Every tier but the last | A rate, the word `to`, and the net revenue the tier runs up to | `20% to 10000` |
+| The last tier | A rate and the word `above` | `40% above` |
+| One tier only | A rate and the word `above` | `30% above` |
+| How the tiers apply, optional | `(marginal)` or `(whole)` after the last tier | `20% to 10000; 40% above (whole)` |
+
+- `(marginal)` means each rate applies only to the revenue inside its tier. It is used when the cell says neither.
+- `(whole)` means the reached tier's rate applies to all revenue.
+- Amounts can be written `10000`, `10,000`, or `$10,000`. Tiers are set on net revenue, as they are on the page.
+- The limits are the page's: 8 tiers at most, each amount higher than the one before, rates from 0 to 100, and a last tier with no upper amount.
+- The rule for fractions is the same as for a flat rate. `0.2 to 10000` is refused. Write `20% to 10000`, or `0.2% to 10000` if you mean under 1%.
+- A cell that breaks a rule skips the row. The reason names the tier and the part that is wrong, such as "the amount in tier 2 of the tiers is not higher than the tier before it".
+
+Example from the sample file: Sable Creek Studio has `20% to 10000; 30% to 50000; 40% above` and $58,600 of gross revenue. The page's 5% deductions leave $55,670 of net revenue. The tiers pay 20% of the first $10,000 ($2,000), 30% of the next $40,000 ($12,000), and 40% of the last $5,670 ($2,268). The payout is $16,268.
+
+#### Several rows for one partner
+
+Above the terms, **Rows for the same partner** has two choices.
+
+- **Each row is its own payout.** This is the default. Every row gets its own guarantee, cap, and threshold check.
+- **Add up rows for the same partner.** Rows are grouped by partner name, revenue is summed, and the guarantee, cap, threshold, and held balance apply once to the sum.
+
+How adding up works:
+
+- Two names are the same partner when they match after ignoring letter case and spaces at either end. `Harbor Pine`, `harbor pine`, and ` HARBOR PINE ` are one partner. `Harbor  Pine` with two spaces inside is another.
+- A row with no partner name is never joined to another row.
+- A term can be blank on some of a partner's rows and set on others. `35` and `35%` are the same rate, and `$1,000` and `1000` are the same amount.
+- If two rows of one partner set a term to different values, the whole partner is skipped and listed with the reason, such as "its rows have different share rates". The page never picks one. This goes for the held balance too. Put it on one row, or put the same amount on each.
+- If one row of a partner has revenue or a term that cannot be read, the whole partner is skipped and listed. Paying on part of the revenue would be a quiet underpayment.
+- The note under the totals says how many rows were added up into how many partners. The table and the download get a **Rows added up** column.
+- When rows are not added up, the note says how many partner names are on more than one row.
+
+Example from the sample file: Fennel Yard Guides has two rows, $90 and $110. On their own they pay $25.65 and $31.35. Both are under the $50 threshold, so both are held. Added up, $200 pays $57, which is over the threshold and is paid.
 
 #### Rows that are skipped
 
-A row is skipped, not guessed at, when its revenue or one of its terms cannot be used: not a number, negative, a rate over 100%, or a cap lower than the guarantee. The page lists each skipped row with its row number in the file and the reason. Skipped rows are not in the totals or the download.
+A row is skipped, not guessed at, when its revenue or one of its terms cannot be used: not a number, negative, a rate over 100%, a cap lower than the guarantee, a tiers cell that breaks a rule, or both a share rate and tiers. The page lists each skipped row with its row number in the file and the reason. Skipped rows are not in the totals or the downloads.
+
+When rows are added up, a partner is skipped whole. The list gives the partner's first row number and how many more rows it has.
+
+#### Partner statements
+
+Each row of the partner table has a **Statement** button. It opens a plain statement for that one partner in place of the rest of the page.
+
+| Line | When it is there |
+|---|---|
+| Gross revenue, deductions, net revenue | Always. Says how many rows were added up, if more than one. |
+| Share | One line for a flat rate. One line per tier, plus a total, for tiers. |
+| Minimum guarantee or cap | Only when it changed the payout. The amount is the change. |
+| Payout for this period | Always |
+| Held balance brought in, paid now, balance carried forward | Always |
+| Terms used | Each term, its value, and whether it came from the file or the page |
+
+- **Print** opens the browser's print dialog. Only the statement prints, dark on white, with no buttons. Choose "Save as PDF" there if you want a file.
+- **Back to all partners**, or the Escape key, returns to the table at the row you came from.
+- The statement has no logo, no addresses, and no payment details. It says it is an estimate worked out from the terms entered, not an invoice.
+- Amounts are shown the way the rest of the page shows them: to the cent under $1,000, to the dollar above.
+- **Download statements as CSV** saves `partner-statements.csv` with the statements of every partner in the table: one line of the file per line of the statement, with the columns Partner, Section, Line, Detail, and Amount. Amounts there are to the cent.
 
 #### The download
 
-`partner-payouts.csv` has one row per partner with these columns: Partner, Gross revenue, Deductions, Net revenue, Payout, Held balance in, Paid now, Held, Balance to carry forward, Effective rate %, Status, Share type, Share rate %, Deductions %, Minimum guarantee, Cap, Payout threshold, Terms from the file. With the comparison on it also has Proposed payout and Change.
+`partner-payouts.csv` has one row per partner with these columns: Partner, Gross revenue, Deductions, Net revenue, Payout, Held balance in, Paid now, Held, Balance to carry forward, Effective rate %, Status, Share type, Share rate %, Tiers, Deductions %, Minimum guarantee, Cap, Payout threshold, Terms from the file. When rows are added up it also has Rows added up. With the comparison on it also has Proposed payout and Change.
+
+Tiers are written in the form the page reads, such as `20% to 10000; 30% to 50000; 40% above (marginal)`, so the file reads back the same way.
 
 To build next month's file, keep **Balance to carry forward** next to each partner and put in the new revenue. The page picks that column as the held balance. If you upload the download as it is, the page also reads its terms columns as each partner's own terms. Set those pickers to **Not in the file** if you want the deal on the page to apply.
+
+#### What the sample shows
+
+These are example numbers. They come from running the page on the made-up sample file with the deal the page opens with: a 30% flat share, 5% deductions, and a $50 threshold. A test checks them.
+
+| | Each row is its own payout | Rows added up |
+|---|---|---|
+| Rows in the file | 18 | 18 |
+| Payouts worked out | 16 | 15 partners |
+| Rows skipped | 2 | 2 |
+| Gross revenue | $327,106.50 | $327,106.50 |
+| Total payout | $97,472.34 | $97,472.34 |
+| Paid now | $96,501.89 | $96,558.89 |
+| Balance to carry forward | $1,000.95, for 4 payouts | $943.95, for 2 partners |
+
+- The page shows large amounts to the dollar, so it reads $327,107 and $97,472.
+- Added up, the 18 rows make 17 partners. Two are skipped, one for revenue that is not a number and one for a share rate over 100%.
+- The $57 difference in what is paid now is Fennel Yard Guides, held as two rows and paid as one.
 
 ## What it does not do
 
 - **Pay anyone.** It has no connection to any billing, payment, or partner system.
-- **Tiers per partner in one file.** A file can set a flat rate and the other terms for each partner. Tiers come from the page only.
+- **Match partner names that are spelled differently.** Adding up rows matches names by letter case and outer spaces only. `Harbor Pine Media` and `Harbor Pine Media Inc` are two partners. It does not match on a partner ID column.
+- **Resolve rows that disagree.** A partner whose rows carry different terms is skipped, not paid on a guess. Fix the file and load it again.
+- **Apply terms row by row and then add up.** When rows are added up, the tiers, the guarantee, and the cap apply to the partner's total, not to each row. Use the default choice if each row is its own deal.
+- **Issue invoices.** A statement is an estimate from the terms entered. It has no invoice number, dates, tax lines, or payment details, and nothing is sent to the partner.
+- **Keep statement files small.** The statements download has 15 or more lines per partner. For tens of thousands of partners it is a large file and takes a moment to build.
 - **Remove a cap or guarantee for one partner.** A blank cell means "use the page". If the page has a cap, a file cannot say "no cap" for one partner.
+- **Proposed tiers per partner.** The proposed deal in the comparison is applied to every partner as it is on the page.
 - **Remember balances for you.** Nothing is saved. You bring each partner's held balance in, by typing it or in a CSV column, and take the new balance out in the download.
 - **Negative balances.** It does not model clawbacks or amounts a partner owes you.
 - **Currencies other than US dollars.** The math works for any currency. The page shows a dollar sign.
@@ -170,13 +263,13 @@ node --test
 | File | What it is |
 |---|---|
 | `index.html` | The page |
-| `payout.js` | The revenue share math: tiers, guarantee, cap, threshold, held balances, terms per partner, comparison, break-even, and the chart series |
+| `payout.js` | The revenue share math: tiers, guarantee, cap, threshold, held balances, terms and tiers per partner, adding up rows, statement lines, comparison, break-even, and the chart series |
 | `csv.js` | Reads and writes CSV, with no dependencies |
 | `app.js` | Connects the page to the math |
 | `sample.js` | Made-up partners for the sample button |
 | `guard.js` | Keeps the page hidden if another site tries to embed it |
 | `style.css` | Styles, light and dark |
-| `test/` | Tests for the math, the CSV reader, and the security promises |
+| `test/` | Tests for the math, the CSV reader, the sample file's numbers, and the security promises |
 
 ## Want payouts that run themselves?
 

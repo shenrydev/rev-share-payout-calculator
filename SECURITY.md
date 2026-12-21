@@ -10,7 +10,8 @@ Deal terms and partner revenue are confidential. This tool is built so that neit
 - The page has no third-party scripts, fonts, or images.
 - A content security policy in `index.html` sets `default-src 'none'`. The browser itself refuses any network request the page tries to make, including to this project's author.
 - Nothing is saved, on a server or in your browser. Reload the page and your deal and file are gone from it.
-- The download is built in your browser and saved straight to your device.
+- Both downloads are built in your browser and saved straight to your device.
+- A partner statement is shown in the same page. It opens no new window and is not stored. Printing it uses your browser's own print dialog.
 - The tool has no connection to your billing, payment, or partner systems. It cannot pay anyone or change anything.
 
 ## How to check this yourself
@@ -30,10 +31,13 @@ You can also download the repo, turn off your internet connection, and open `ind
 | A CSV cell that contains a spreadsheet formula | In the download, any cell that starts with `=`, `+`, `-`, `@`, tab, or return gets a leading `'`, so a spreadsheet shows it as text and does not run it. Amounts the tool worked out are written as plain numbers. |
 | A typed value that is not a number | Every field is checked. Anything that is not a sensible amount or rate shows an error and is not used. |
 | A terms cell in a partner file that is not a number | The row is skipped and listed with a reason. The reason never repeats what the cell held. |
+| A tiers cell in a partner file that holds script, markup, or a formula | The cell is read by a strict parser that accepts only rates, amounts, and the words `to`, `above`, `whole`, and `marginal`. Anything else skips the row. The reason names the tier and never repeats the text. The page and the download write tiers again from the numbers that were read, not from the cell. |
+| A partner name that holds script, markup, or a formula | It is shown as plain text in the table, the skipped list, the statement, and the button label. In both downloads it goes through the same formula guard, on every line. |
+| A partner statement built from your numbers | It is built node by node in a section of the same page. No new window, no markup strings, no storage, no images. Printing hides the rest of the page with the stylesheet. |
 | A chart built from your numbers | The chart is drawn node by node as SVG. It uses no markup strings, no inline styles, and no outside library. |
 | Running text as code | The policy blocks `eval` and similar. Inline scripts and inline styles are blocked too. |
 | Another site embedding the tool to trick you (clickjacking) | The page stays hidden unless it is the top-level page. |
-| A huge or broken file freezing the page | Files over 20 MB are refused. Only the first 50,000 rows are read. A deal can have at most 8 tiers. Files that are not text are refused. |
+| A huge or broken file freezing the page | Files over 20 MB are refused. Only the first 50,000 rows are read. A deal can have at most 8 tiers, on the page and in a tiers cell. A tiers cell over 400 characters is refused. Adding up rows is one pass over the file. The table shows 100 partners at a time. Files that are not text are refused. |
 | A compromised dependency | There are none. |
 | Tracking or data left behind | No cookies, no local storage, no analytics, and nothing written to the address bar. |
 
@@ -44,7 +48,9 @@ Tests in `test/security.test.js` check these on every change, so a later edit ca
 - This is a static page hosted on GitHub Pages. Whoever controls this repository controls what the demo serves. If that matters to you, or your company's rules say deal terms cannot go into web tools, download the files, read them, and run your own copy offline.
 - The frame protection relies on script, because GitHub Pages cannot send the response header that does this job natively. It fails closed: if scripts are disabled, the page stays hidden.
 - Browser extensions you have installed can read any page you visit. No web page can prevent that.
-- The downloaded file and the copied summary contain your numbers. Treat them like the original data.
+- The downloaded files, a printed or saved statement, and the copied summary contain your numbers. Treat them like the original data.
+- A statement is an estimate, not an invoice. It carries no payment details, and the tool cannot send it to anyone.
+- The statements download for tens of thousands of partners is a large file. The browser builds it in memory.
 - The leading `'` added to formula-like partner names is visible in some spreadsheet apps.
 - This is a planning tool. Check its output against your contract before you pay anyone.
 
