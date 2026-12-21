@@ -351,11 +351,11 @@
   // The flat terms a partner file can set for one partner. Tiers are read
   // on their own, by parseTiers.
   var ROW_TERMS = [
-    { name: "rate", label: "share rate", percent: true },
-    { name: "deductions", label: "deductions rate", percent: true },
-    { name: "guarantee", label: "minimum guarantee", percent: false },
-    { name: "cap", label: "cap", percent: false },
-    { name: "threshold", label: "payout threshold", percent: false },
+    { name: "rate", label: "share rate", plural: "share rates", percent: true },
+    { name: "deductions", label: "deductions rate", plural: "deductions rates", percent: true },
+    { name: "guarantee", label: "minimum guarantee", plural: "minimum guarantees", percent: false },
+    { name: "cap", label: "cap", plural: "caps", percent: false },
+    { name: "threshold", label: "payout threshold", plural: "payout thresholds", percent: false },
   ];
 
   // Reads one cell of terms. Returns { blank, value, error }.
@@ -375,7 +375,7 @@
     return { value: value };
   }
 
-  var ROW_BALANCE = { name: "balance", label: "held balance", percent: false };
+  var ROW_BALANCE = { name: "balance", label: "held balance", plural: "held balances", percent: false };
   var MAX_TIERS_TEXT = 400;
 
   // Reads tiers written as text in one cell of a partner file:
@@ -493,7 +493,7 @@
       var tiers = parseTiers(terms.tiers);
       if (tiers.error) errors.push(tiers.error);
       if (!tiers.blank && hasRate) {
-        errors.push("the row has both a share rate and tiers. Use one or the other");
+        errors.push("there is both a share rate and tiers. Use one or the other");
       } else if (tiers.tiers) {
         if (deal === page) deal = Object.assign({}, page);
         deal.model = "tiered";
@@ -508,32 +508,142 @@
     return { deal: errors.length ? null : deal, balance: balance, balanceFromFile: balanceFromFile, fromFile: fromFile, errors: errors };
   }
 
+  function usableGross(gross) {
+    return isNumber(gross) && gross >= 0 && gross <= MAX_MONEY;
+  }
+
+  function partnerKey(partner) {
+    return partner === null || partner === undefined ? "" : String(partner).trim().toLowerCase();
+  }
+
+  // Everything a row can say about a partner's terms, in the order the
+  // reasons are listed when rows disagree.
+  var GROUP_TERMS = [ROW_TERMS[0], { name: "tiers", plural: "tiers" }].concat(ROW_TERMS.slice(1), [ROW_BALANCE]);
+
+  // Adds up the rows of each partner, for files with one row per product or
+  // per invoice. Rows belong to the same partner when their names match,
+  // ignoring letter case and spaces at either end. A row with no name is
+  // never joined to another row.
+  // Revenue is summed. Each term may be blank on some rows and set on others,
+  // as long as every row that sets it means the same thing: 35 and 35% agree,
+  // 35 and 40 do not. A partner whose rows disagree is not resolved here. It
+  // gets a reason, and so does one with a row that cannot be read.
+  // Returns [{ partner, gross, terms, index, count, reasons }] in the order
+  // the partners first appear. partner and index are those of the first row.
+  // count is how many rows went in. terms holds each term as text, taken from
+  // the first row that sets it.
+  function groupRows(rows) {
+    var groups = [];
+    var byKey = new Map();
+    rows.forEach(function (row, index) {
+      var key = partnerKey(row.partner);
+      var group = key === "" ? undefined : byKey.get(key);
+      if (!group) {
+        group = { partner: row.partner, gross: 0, terms: {}, index: index, count: 0, reasons: [], bad: 0, read: {}, errors: [], differ: {} };
+        groups.push(group);
+        if (key !== "") byKey.set(key, group);
+      }
+      group.count++;
+      if (usableGross(row.gross)) group.gross += row.gross;
+      else group.bad++;
+      if (!row.terms) return;
+      GROUP_TERMS.forEach(function (term) {
+        var cell = row.terms[term.name];
+        var read = term.name === "tiers" ? parseTiers(cell) : readTerm(cell, term);
+        if (read.blank) return;
+        if (read.error) {
+          if (group.errors.indexOf(read.error) === -1) group.errors.push(read.error);
+          return;
+        }
+        var meaning = term.name === "tiers" ? formatTiers(read.tiers, read.tierMode) : read.value;
+        if (!(term.name in group.read)) {
+          group.read[term.name] = meaning;
+          group.terms[term.name] = cell;
+        } else if (group.read[term.name] !== meaning) {
+          group.differ[term.name] = true;
+        }
+      });
+    });
+    return groups.map(function (group) {
+      var reasons = [];
+      if (group.bad > 0) {
+        reasons.push("the revenue is not a usable amount" + (group.count > 1 ? " in " + group.bad + " of its " + group.count + " rows" : ""));
+      } else if (group.gross > MAX_MONEY) {
+        reasons.push("the revenue added up is too large");
+      }
+      reasons = reasons.concat(group.errors);
+      GROUP_TERMS.forEach(function (term) {
+        if (group.differ[term.name]) reasons.push("its rows have different " + term.plural);
+      });
+      return { partner: group.partner, gross: group.gross, terms: group.terms, index: group.index, count: group.count, reasons: reasons };
+    });
+  }
+
   // Works out payouts for many partners.
   // rows: [{ partner, gross, terms }]. terms is optional and holds that
   // partner's own terms and held balance as text from the file. See rowDeal.
+  // options.combine: leave it out and each row is its own payout. Set it and
+  // the rows of each partner are added up first, so the guarantee, the cap,
+  // the threshold, and the held balance apply once per partner. See groupRows.
   // A row whose gross is not a usable number, or whose terms are not usable,
-  // is skipped, counted, and listed in problems with the reason.
-  // Returns { rows: [{ partner, result, deal, fromFile }], skipped, problems,
-  // totals }. problems: [{ index, partner, reason }]. index counts rows from 0.
+  // is skipped, counted, and listed in problems with the reason. When rows
+  // are added up, a partner is skipped whole, and so is one whose rows carry
+  // different terms.
+  // Returns { rows, skipped, skippedRows, problems, totals, repeated,
+  // combined }.
+  // rows: [{ partner, result, deal, fromFile, balanceFromFile, index, count }].
+  //   index is the partner's first row, counted from 0. count is how many
+  //   rows were added up, 1 when rows are not added up.
+  // problems: [{ index, partner, reason }], with count as well when rows are
+  //   added up. skipped counts problems. skippedRows counts the rows in them.
+  // repeated: how many partner names are on more than one row.
+  // combined: null, or { rows, partners } when rows are added up: how many
+  //   rows were read and how many partners they made, skipped ones included.
   // In totals, balance is what came in, carry is what goes to the next period,
   // and heldPartners counts the partners with something to carry.
-  function batch(deal, rows) {
+  function batch(deal, rows, options) {
+    var combine = Boolean(options && options.combine);
     var totals = { gross: 0, net: 0, payout: 0, balance: 0, payable: 0, held: 0, carry: 0, keep: 0, partners: 0, heldPartners: 0 };
     var out = [];
     var problems = [];
-    rows.forEach(function (row, index) {
-      var reasons = [];
-      if (!isNumber(row.gross) || row.gross < 0 || row.gross > MAX_MONEY) {
-        reasons.push("the revenue is not a usable amount");
+    var skippedRows = 0;
+    var repeated = 0;
+    var items = rows;
+    if (combine) {
+      items = groupRows(rows);
+      items.forEach(function (group) {
+        if (group.count > 1) repeated++;
+      });
+    } else {
+      var seen = new Map();
+      rows.forEach(function (row) {
+        var key = partnerKey(row.partner);
+        if (key === "") return;
+        var times = (seen.get(key) || 0) + 1;
+        seen.set(key, times);
+        if (times === 2) repeated++;
+      });
+    }
+    items.forEach(function (row, position) {
+      var index = combine ? row.index : position;
+      var count = combine ? row.count : 1;
+      var reasons = combine ? row.reasons : [];
+      var own = null;
+      if (!combine && !usableGross(row.gross)) reasons.push("the revenue is not a usable amount");
+      // A partner whose rows do not agree has no one set of terms to check.
+      if (!combine || reasons.length === 0) {
+        own = rowDeal(deal, row.terms);
+        reasons = reasons.concat(own.errors);
       }
-      var own = rowDeal(deal, row.terms);
-      reasons = reasons.concat(own.errors);
       if (reasons.length) {
-        problems.push({ index: index, partner: row.partner, reason: reasons.join(", ") });
+        var problem = { index: index, partner: row.partner, reason: reasons.join(", ") };
+        if (combine) problem.count = count;
+        problems.push(problem);
+        skippedRows += count;
         return;
       }
       var result = calculate(own.deal, row.gross, own.balance);
-      out.push({ partner: row.partner, result: result, deal: own.deal, fromFile: own.fromFile });
+      out.push({ partner: row.partner, result: result, deal: own.deal, fromFile: own.fromFile, balanceFromFile: own.balanceFromFile, index: index, count: count });
       totals.gross += result.gross;
       totals.net += result.net;
       totals.payout += result.payout;
@@ -545,7 +655,15 @@
       totals.partners++;
       if (result.carry > 0) totals.heldPartners++;
     });
-    return { rows: out, skipped: problems.length, problems: problems, totals: totals };
+    return {
+      rows: out,
+      skipped: problems.length,
+      skippedRows: skippedRows,
+      problems: problems,
+      totals: totals,
+      repeated: repeated,
+      combined: combine ? { rows: rows.length, partners: items.length } : null,
+    };
   }
 
   var api = {
@@ -558,6 +676,7 @@
     parseTiers: parseTiers,
     formatTiers: formatTiers,
     batch: batch,
+    groupRows: groupRows,
     parseAmount: parseAmount,
     MAX_MONEY: MAX_MONEY,
     MAX_TIERS: MAX_TIERS,

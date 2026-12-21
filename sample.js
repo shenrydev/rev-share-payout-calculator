@@ -23,6 +23,8 @@
       "P-114,Marlowe Street Picks,Affiliate,$120.00,,,,,,$12.00,",
       'P-115,Juniper Lane Finds,Affiliate,"$4,400.00",140%,,,,,,',
       'P-116,Sable Creek Studio,Creator,"$58,600.00",,,,,,,20% to 10000; 30% to 50000; 40% above',
+      "P-117,Fennel Yard Guides,Affiliate,$90.00,,,,,,,",
+      "P-117,Fennel Yard Guides,Affiliate,$110.00,,,,,,,",
     ].join("\n"),
   };
 })(typeof globalThis !== "undefined" ? globalThis : this);

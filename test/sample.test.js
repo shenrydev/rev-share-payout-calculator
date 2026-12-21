@@ -106,3 +106,51 @@ test("the sample file has a partner paid by its own tiers", () => {
   assert.deepEqual(row.result.bands.map((band) => cents(band.share)), [2000, 12000, 2268]);
   assert.equal(cents(row.result.payout), 16268);
 });
+
+test("the sample file has a partner split over two rows that is only paid once they are added up", () => {
+  const each = batch(pageDeal, rowsOf(sample));
+  const split = each.rows.filter((item) => item.partner === "Fennel Yard Guides");
+  assert.deepEqual(split.map((row) => cents(row.result.payout)), [25.65, 31.35]);
+  assert.deepEqual(split.map((row) => cents(row.result.payable)), [0, 0]);
+  assert.equal(each.repeated, 1);
+
+  const added = batch(pageDeal, rowsOf(sample), { combine: true });
+  const whole = added.rows.find((item) => item.partner === "Fennel Yard Guides");
+  assert.equal(whole.count, 2);
+  assert.equal(cents(whole.result.payout), 57);
+  assert.equal(cents(whole.result.payable), 57);
+  assert.deepEqual(added.combined, { rows: 18, partners: 17 });
+});
+
+// The numbers the README gives for the sample file.
+test("the sample file gives the totals the README states", () => {
+  const each = batch(pageDeal, rowsOf(sample));
+  assert.deepEqual(rounded(each.totals), {
+    gross: 327106.5,
+    net: 311030.47,
+    payout: 97472.34,
+    balance: 30.5,
+    payable: 96501.89,
+    held: 988.95,
+    carry: 1000.95,
+    keep: 213558.13,
+    partners: 16,
+    heldPartners: 4,
+  });
+  assert.equal(each.skipped, 2);
+  const added = batch(pageDeal, rowsOf(sample), { combine: true });
+  assert.deepEqual(rounded(added.totals), {
+    gross: 327106.5,
+    net: 311030.47,
+    payout: 97472.34,
+    balance: 30.5,
+    payable: 96558.89,
+    held: 931.95,
+    carry: 943.95,
+    keep: 213558.13,
+    partners: 15,
+    heldPartners: 2,
+  });
+  assert.equal(added.skipped, 2);
+  assert.equal(added.skippedRows, 2);
+});

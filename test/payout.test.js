@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validateDeal, settle, calculate, compare, sensitivity, batch, rowDeal, parseTiers, formatTiers, parseAmount } = require("../payout.js");
+const { validateDeal, settle, calculate, compare, sensitivity, batch, groupRows, rowDeal, parseTiers, formatTiers, parseAmount } = require("../payout.js");
 const csv = require("../csv.js");
 
 const flat = (over) => Object.assign({ model: "flat", rate: 30, deductions: 0, guarantee: 0, cap: null, threshold: 0 }, over);
@@ -441,11 +441,11 @@ test("a row with its own tiers is paid those tiers, not the page's rate or tiers
 test("a row with both a rate and tiers is skipped, and so is a row with bad tiers", () => {
   const both = rowDeal(flat(), { rate: "35%", tiers: "20% to 10000; 40% above" });
   assert.equal(both.deal, null);
-  assert.deepEqual(both.errors, ["the row has both a share rate and tiers. Use one or the other"]);
+  assert.deepEqual(both.errors, ["there is both a share rate and tiers. Use one or the other"]);
   // A rate that cannot be read still counts as a rate that was given.
   assert.deepEqual(rowDeal(flat(), { rate: "abc", tiers: "20% to 10000; 40% above" }).errors, [
     "the share rate is not a number",
-    "the row has both a share rate and tiers. Use one or the other",
+    "there is both a share rate and tiers. Use one or the other",
   ]);
   const out = batch(flat(), [
     { partner: "A", gross: 20000, terms: { tiers: "20% to 10000; 40% above" } },
@@ -458,7 +458,7 @@ test("a row with both a rate and tiers is skipped, and so is a row with bad tier
   assert.deepEqual(out.rows.map((row) => row.fromFile), [["tiers"], ["rate"]]);
   assert.deepEqual(out.problems.map((problem) => problem.index), [1, 2]);
   assert.match(out.problems[0].reason, /^tier 2 of the tiers, the last one/);
-  assert.equal(out.problems[1].reason, "the row has both a share rate and tiers. Use one or the other");
+  assert.equal(out.problems[1].reason, "there is both a share rate and tiers. Use one or the other");
 });
 
 test("tiers written to the download read back as the same tiers and the same payout", () => {
@@ -484,4 +484,169 @@ test("tiers written to the download read back as the same tiers and the same pay
     assert.equal(formatTiers(back.deal.tiers, back.deal.tierMode), text);
   }
   assert.equal(formatTiers(tiered().tiers, "marginal"), "20% to 10000; 30% to 50000; 40% above (marginal)");
+});
+
+test("rows for the same partner are added up, ignoring letter case and outer spaces", () => {
+  const groups = groupRows([
+    { partner: "Acme Row", gross: 100 },
+    { partner: "Other", gross: 5 },
+    { partner: "  acme row ", gross: 250.5 },
+    { partner: "ACME ROW", gross: 0 },
+    { partner: "Acme  Row", gross: 7 },
+  ]);
+  assert.deepEqual(groups.map((group) => [group.partner, group.gross, group.index, group.count]), [
+    ["Acme Row", 350.5, 0, 3],
+    ["Other", 5, 1, 1],
+    // Spaces inside a name are part of the name.
+    ["Acme  Row", 7, 4, 1],
+  ]);
+  for (const group of groups) assert.deepEqual(group.reasons, []);
+});
+
+test("rows with no partner name are never joined together", () => {
+  const out = batch(flat(), [{ partner: "", gross: 100 }, { partner: "  ", gross: 200 }, { partner: undefined, gross: 300 }], { combine: true });
+  assert.deepEqual(out.rows.map((row) => row.result.gross), [100, 200, 300]);
+  assert.deepEqual(out.combined, { rows: 3, partners: 3 });
+  assert.equal(out.repeated, 0);
+});
+
+test("when rows are added up the guarantee, cap, threshold, and balance apply once per partner", () => {
+  const rows = [
+    { partner: "A", gross: 1000, terms: { guarantee: "500", balance: "20" } },
+    { partner: "a", gross: 1000, terms: { guarantee: "$500.00", balance: "20" } },
+    { partner: "B", gross: 100, terms: { threshold: "50" } },
+    { partner: "B", gross: 100, terms: {} },
+    { partner: "C", gross: 40000, terms: { cap: "10000" } },
+    { partner: "C", gross: 40000 },
+  ];
+  const each = batch(flat(), rows);
+  // On their own, each row of A gets the guarantee and the balance, each row
+  // of B is held, and only the first row of C is capped.
+  assert.deepEqual(each.rows.map((row) => row.result.payable), [520, 520, 0, 30, 10000, 12000]);
+  assert.equal(each.combined, null);
+  assert.equal(each.repeated, 3);
+
+  const added = batch(flat(), rows, { combine: true });
+  assert.deepEqual(added.rows.map((row) => row.partner), ["A", "B", "C"]);
+  assert.deepEqual(added.rows.map((row) => row.result.gross), [2000, 200, 80000]);
+  assert.deepEqual(added.rows.map((row) => row.result.payout), [600, 60, 10000]);
+  assert.deepEqual(added.rows.map((row) => row.result.balance), [20, 0, 0]);
+  assert.deepEqual(added.rows.map((row) => row.result.payable), [620, 60, 10000]);
+  assert.deepEqual(added.rows.map((row) => row.count), [2, 2, 2]);
+  assert.deepEqual(added.rows.map((row) => row.index), [0, 2, 4]);
+  assert.deepEqual(added.rows.map((row) => row.fromFile), [["guarantee"], ["threshold"], ["cap"]]);
+  assert.deepEqual(added.combined, { rows: 6, partners: 3 });
+  assert.equal(added.repeated, 3);
+  assert.equal(added.totals.partners, 3);
+  assert.equal(added.totals.gross, each.totals.gross);
+});
+
+test("a partner whose rows carry different terms is skipped with the reason, never resolved", () => {
+  const out = batch(
+    flat(),
+    [
+      { partner: "A", gross: 100, terms: { rate: "35%" } },
+      { partner: "A", gross: 100, terms: { rate: "40%" } },
+      { partner: "B", gross: 100, terms: { rate: "35%", cap: "1,000" } },
+      { partner: "B", gross: 100, terms: { rate: "35", cap: "$1000.00" } },
+      { partner: "B", gross: 100, terms: { rate: "", cap: "" } },
+      { partner: "C", gross: 100, terms: { tiers: "20% to 100; 40% above", balance: "5", guarantee: "1" } },
+      { partner: "C", gross: 100, terms: { tiers: "20% to 100; 40% above (whole)", balance: "6", guarantee: "1" } },
+      { partner: "D", gross: 100, terms: { tiers: "20 to $100; 40 above" } },
+      { partner: "D", gross: 100, terms: { tiers: "20% to 100;40% above (marginal)" } },
+      { partner: "E", gross: 100, terms: { rate: "35" } },
+      { partner: "E", gross: 100, terms: { tiers: "20% to 100; 40% above" } },
+      { partner: "F", gross: 100, terms: { deductions: "5", threshold: "10" } },
+      { partner: "F", gross: 100, terms: { deductions: "6", threshold: "20" } },
+    ],
+    { combine: true },
+  );
+  assert.deepEqual(out.rows.map((row) => row.partner), ["B", "D"]);
+  near(out.rows[0].result.payout, 105);
+  assert.deepEqual(out.rows[0].fromFile, ["rate", "cap"]);
+  near(out.rows[1].result.payout, 60);
+  assert.deepEqual(out.problems, [
+    { index: 0, partner: "A", reason: "its rows have different share rates", count: 2 },
+    { index: 5, partner: "C", reason: "its rows have different tiers, its rows have different held balances", count: 2 },
+    { index: 9, partner: "E", reason: "there is both a share rate and tiers. Use one or the other", count: 2 },
+    { index: 11, partner: "F", reason: "its rows have different deductions rates, its rows have different payout thresholds", count: 2 },
+  ]);
+  assert.equal(out.skipped, 4);
+  assert.equal(out.skippedRows, 8);
+  assert.deepEqual(out.combined, { rows: 13, partners: 6 });
+});
+
+test("a partner with a row that cannot be read is skipped whole when rows are added up", () => {
+  const out = batch(
+    flat(),
+    [
+      { partner: "A", gross: 100 },
+      { partner: "A", gross: NaN },
+      { partner: "A", gross: -5 },
+      { partner: "B", gross: NaN },
+      { partner: "C", gross: 100, terms: { rate: "abc" } },
+      { partner: "C", gross: 100, terms: { rate: "abc" } },
+      { partner: "C", gross: 100, terms: { rate: "0.4", tiers: "20% to 100" } },
+      { partner: "D", gross: 6e11 },
+      { partner: "D", gross: 6e11 },
+      { partner: "E", gross: 100, terms: { guarantee: "500" } },
+      { partner: "E", gross: 100, terms: { cap: "100" } },
+      { partner: "G", gross: 10 },
+    ],
+    { combine: true },
+  );
+  assert.deepEqual(out.rows.map((row) => row.partner), ["G"]);
+  assert.deepEqual(out.problems.map((problem) => [problem.index, problem.partner, problem.count]), [
+    [0, "A", 3],
+    [3, "B", 1],
+    [4, "C", 3],
+    [7, "D", 2],
+    [9, "E", 2],
+  ]);
+  const reasons = out.problems.map((problem) => problem.reason);
+  assert.equal(reasons[0], "the revenue is not a usable amount in 2 of its 3 rows");
+  assert.equal(reasons[1], "the revenue is not a usable amount");
+  // The same reason on two rows is listed once.
+  assert.match(reasons[2], /^the share rate is not a number, the share rate is 0\.4, which could be a fraction\. .*, tier 1 of the tiers, the last one/);
+  assert.equal(reasons[3], "the revenue added up is too large");
+  assert.equal(reasons[4], "the cap is lower than the minimum guarantee");
+  assert.equal(out.skippedRows, 11);
+});
+
+test("without adding up, every row is still its own payout and repeated names are counted", () => {
+  const rows = [
+    { partner: "A", gross: 100 },
+    { partner: " a", gross: 200 },
+    { partner: "B", gross: 300 },
+    { partner: "", gross: 1 },
+    { partner: "", gross: 2 },
+  ];
+  const out = batch(flat(), rows);
+  assert.deepEqual(out.rows.map((row) => row.result.payout), [30, 60, 90, 0.3, 0.6]);
+  assert.deepEqual(out.rows.map((row) => row.count), [1, 1, 1, 1, 1]);
+  assert.deepEqual(out.rows.map((row) => row.index), [0, 1, 2, 3, 4]);
+  assert.equal(out.repeated, 1);
+  assert.equal(out.combined, null);
+  assert.deepEqual(batch(flat(), rows, { combine: false }).rows, out.rows);
+  // A file with one row per partner gives the same payouts either way.
+  const single = [{ partner: "A", gross: 100, terms: { rate: "40", balance: "3" } }, { partner: "B", gross: 300 }, { partner: "C", gross: NaN }];
+  const one = batch(flat({ threshold: 50 }), single);
+  const two = batch(flat({ threshold: 50 }), single, { combine: true });
+  assert.deepEqual(two.rows, one.rows);
+  assert.deepEqual(two.totals, one.totals);
+  assert.deepEqual(two.problems.map((problem) => problem.reason), one.problems.map((problem) => problem.reason));
+});
+
+test("50,000 rows are added up quickly, whether they are many partners or one", () => {
+  const many = [];
+  for (let i = 0; i < 50000; i++) many.push({ partner: "Partner " + (i % 20000), gross: 10, terms: { rate: "30", tiers: "", cap: "500", balance: "" } });
+  const one = many.map((row) => ({ partner: "Only One", gross: row.gross, terms: { tiers: "20% to 10000; 30% to 50000; 40% above" } }));
+  const started = Date.now();
+  const first = batch(flat(), many, { combine: true });
+  const second = batch(flat(), one, { combine: true });
+  assert.ok(Date.now() - started < 2000);
+  assert.deepEqual(first.combined, { rows: 50000, partners: 20000 });
+  assert.equal(first.totals.gross, 500000);
+  assert.deepEqual(second.combined, { rows: 50000, partners: 1 });
+  assert.equal(second.rows[0].count, 50000);
 });

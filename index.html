@@ -185,12 +185,13 @@
       <section class="panel" aria-labelledby="batch-title">
         <h2 id="batch-title">4. Payouts for every partner</h2>
         <p class="help">
-          Upload a CSV with one row per partner and a revenue column. Each partner's payout is
+          Upload a CSV with a partner name column and a revenue column. Each partner's payout is
           worked out under the deal above, or under that partner's own terms if the file has them.
+          A file with several rows per partner, one per product or invoice, can be added up.
         </p>
         <label id="drop" class="drop" for="file">
           <span class="drop-title">Drop a CSV here, or click to choose one</span>
-          <span class="help">Up to 20 MB and 50,000 partners.</span>
+          <span class="help">Up to 20 MB and 50,000 rows.</span>
         </label>
         <input id="file" class="offscreen" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
         <div class="actions">
@@ -208,6 +209,18 @@
             <div class="field">
               <label for="col-revenue">Gross revenue column</label>
               <select id="col-revenue"></select>
+            </div>
+            <div class="field">
+              <label for="row-mode">Rows for the same partner</label>
+              <select id="row-mode">
+                <option value="each">Each row is its own payout</option>
+                <option value="combine">Add up rows for the same partner</option>
+              </select>
+              <p class="help">
+                Adding up matches partner names, ignoring letter case and spaces at either end.
+                The guarantee, cap, threshold, and held balance then apply once per partner. A
+                partner whose rows carry different terms is skipped and listed.
+              </p>
             </div>
           </div>
           <h3 class="spaced">Terms per partner, if the file has them</h3>
@@ -279,7 +292,7 @@
           </dl>
           <p id="batch-note" class="help"></p>
           <div id="batch-problems" hidden>
-            <h3 class="spaced">Skipped rows</h3>
+            <h3 class="spaced" id="problems-title">Skipped rows</h3>
             <ul id="problem-rows" class="problems"></ul>
             <p id="problem-more" class="help" hidden></p>
           </div>

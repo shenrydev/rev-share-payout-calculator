@@ -787,6 +787,7 @@
       });
       node.value = String(item[1]);
     });
+    byId("row-mode").value = "each";
     state.shown = PAGE;
     byId("batch").hidden = false;
     renderBatch();
@@ -878,7 +879,8 @@
       }
       return item;
     });
-    var batch = RevShare.batch(state.current, rows);
+    var combine = byId("row-mode").value === "combine";
+    var batch = RevShare.batch(state.current, rows, { combine: combine });
     // The proposed deal is applied to every partner as it is on the page.
     var proposed = null;
     if (state.proposed) {
@@ -900,6 +902,11 @@
     byId("batch-carry").textContent = money(totals.carry);
 
     var notes = [];
+    if (batch.combined) {
+      notes.push(plural(batch.combined.rows, "row") + (batch.combined.rows === 1 ? " was" : " were") + " added up into " + plural(batch.combined.partners, "partner") + ".");
+    } else if (batch.repeated > 0) {
+      notes.push(plural(batch.repeated, "partner name") + (batch.repeated === 1 ? " is" : " are") + " on more than one row. Each row is paid on its own unless you choose to add up rows for the same partner.");
+    }
     if (ownTerms) {
       var withOwn = batch.rows.filter(function (item) {
         return item.fromFile.length > 0;
@@ -916,7 +923,8 @@
       notes.push("Under the proposed deal the total payout is " + money(proposed.payout) + " (" + signedMoney(proposed.payout - totals.payout) + ").");
     }
     if (batch.skipped > 0) {
-      notes.push(plural(batch.skipped, "row") + (batch.skipped === 1 ? " was" : " were") + " skipped. The reasons are listed below.");
+      var skippedText = batch.combined ? plural(batch.skipped, "partner") + " (" + plural(batch.skippedRows, "row") + ")" : plural(batch.skipped, "row");
+      notes.push(skippedText + (batch.skipped === 1 ? " was" : " were") + " skipped. The reasons are listed below.");
     }
     if (file.truncated) notes.push("Only the first " + count.format(MAX_ROWS) + " rows were read.");
     byId("batch-note").textContent = notes.join(" ");
@@ -925,15 +933,19 @@
     var problems = byId("problem-rows");
     problems.textContent = "";
     batch.problems.slice(0, MAX_PROBLEMS).forEach(function (problem) {
-      problems.appendChild(make("li", "", "Row " + count.format(problem.index + 2) + ", " + (problem.partner || "no name") + ": " + problem.reason + "."));
+      var where = "Row " + count.format(problem.index + 2);
+      if (problem.count > 1) where += " and " + plural(problem.count - 1, "more row");
+      problems.appendChild(make("li", "", where + ", " + (problem.partner || "no name") + ": " + problem.reason + "."));
     });
+    byId("problems-title").textContent = batch.combined ? "Skipped partners" : "Skipped rows";
     byId("batch-problems").hidden = batch.skipped === 0;
     byId("problem-more").hidden = batch.skipped <= MAX_PROBLEMS;
-    byId("problem-more").textContent = "And " + plural(batch.skipped - MAX_PROBLEMS, "more row") + ".";
+    byId("problem-more").textContent = "And " + plural(batch.skipped - MAX_PROBLEMS, batch.combined ? "more partner" : "more row") + ".";
 
     var head = byId("batch-head");
     head.textContent = "";
     var titles = ["Partner", "Gross revenue", "Payout", "Effective rate", "Status"];
+    if (combine) titles.splice(1, 0, "Rows added up");
     if (ownBalance) titles.push("Held balance in", "Paid now", "Carry forward");
     if (ownTerms) titles.push("Terms", "Terms from the file");
     if (proposed) titles.push("Proposed payout", "Change");
@@ -946,6 +958,7 @@
     batch.rows.slice(0, state.shown).forEach(function (item, index) {
       var row = make("tr");
       row.appendChild(make("td", "", item.partner));
+      if (combine) row.appendChild(make("td", "", count.format(item.count)));
       row.appendChild(make("td", "", money(item.result.gross)));
       row.appendChild(make("td", "", money(item.result.payout)));
       row.appendChild(make("td", "", percent(item.result.effectiveRate)));
@@ -987,6 +1000,8 @@
     var proposed = state.batch.proposed;
     var header = ["Partner", "Gross revenue", "Deductions", "Net revenue", "Payout", "Held balance in", "Paid now", "Held", "Balance to carry forward", "Effective rate %", "Status"];
     header.push("Share type", "Share rate %", "Tiers", "Deductions %", "Minimum guarantee", "Cap", "Payout threshold", "Terms from the file");
+    var combined = state.batch.current.combined !== null;
+    if (combined) header.push("Rows added up");
     if (proposed) header.push("Proposed payout", "Change");
     var rows = [header];
     state.batch.current.rows.forEach(function (item, index) {
@@ -1013,6 +1028,7 @@
         deal.threshold,
         fromFileText(item.fromFile),
       ];
+      if (combined) line.push(item.count);
       if (proposed) {
         var next = proposed.rows[index];
         line.push(cents2(next.payout), cents2(next.payout - result.payout));
@@ -1064,7 +1080,7 @@
   byId("sample").addEventListener("click", function () {
     loadText(window.RevShareSample.text, window.RevShareSample.name);
   });
-  ["col-partner", "col-revenue"]
+  ["col-partner", "col-revenue", "row-mode"]
     .concat(
       FILE_COLUMNS.map(function (column) {
         return column.id;
