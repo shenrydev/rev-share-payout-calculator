@@ -281,6 +281,7 @@
     file: null,
     batch: null,
     shown: PAGE,
+    opener: null,
   };
 
   var readCurrent = dealForm(
@@ -858,6 +859,7 @@
     var stale = state.current === null;
     byId("batch").classList.toggle("stale", stale);
     byId("export").disabled = stale;
+    byId("export-statements").disabled = stale;
     if (stale) return;
 
     var partnerColumn = Number(byId("col-partner").value);
@@ -949,6 +951,7 @@
     if (ownBalance) titles.push("Held balance in", "Paid now", "Carry forward");
     if (ownTerms) titles.push("Terms", "Terms from the file");
     if (proposed) titles.push("Proposed payout", "Change");
+    titles.push("Statement");
     titles.forEach(function (title) {
       head.appendChild(make("th", "", title));
     });
@@ -977,6 +980,15 @@
         row.appendChild(make("td", "", money(next.payout)));
         row.appendChild(make("td", "", signedMoney(next.payout - item.result.payout)));
       }
+      var open = make("button", "button button-small", "Statement");
+      open.type = "button";
+      open.setAttribute("aria-label", "Statement for " + (String(item.partner || "").trim() || "the partner in row " + count.format(item.index + 2)));
+      open.addEventListener("click", function () {
+        openStatement(item, open);
+      });
+      var cell = make("td");
+      cell.appendChild(open);
+      row.appendChild(cell);
       body.appendChild(row);
     });
 
@@ -994,7 +1006,7 @@
     return Math.round(value * 100) / 100;
   }
 
-  // The download is built in the browser and saved straight to the device.
+  // The payout sheet, one row per partner.
   function exportBatch() {
     if (!state.batch) return;
     var proposed = state.batch.proposed;
@@ -1035,11 +1047,184 @@
       }
       rows.push(line);
     });
+    saveCsv(rows, "partner-payouts.csv");
+  }
+
+  // Section 4, one partner: a plain statement that can be printed.
+  var STATEMENT_NOTE = "This is an estimate worked out from the terms entered. It is not an invoice.";
+  var TERM_NAMES = {
+    rate: "Share rate",
+    tiers: "Tiers",
+    deductions: "Deductions",
+    guarantee: "Minimum guarantee",
+    cap: "Cap",
+    threshold: "Payout threshold",
+    balance: "Held balance brought in",
+  };
+
+  // One statement as rows of words and numbers, for the page and the download.
+  // Returns { lines: [{ label, detail, amount }], terms: [{ label, value, source }] }.
+  function statementText(item) {
+    var parts = RevShare.statement(item);
+    var lines = parts.lines.map(function (line) {
+      var label = "";
+      var detail = "";
+      if (line.kind === "gross") {
+        label = "Gross revenue";
+        if (line.count > 1) detail = "Added up from " + plural(line.count, "row");
+      } else if (line.kind === "deductions") {
+        label = "Deductions";
+        detail = percent(line.rate) + " of gross revenue";
+      } else if (line.kind === "net") {
+        label = "Net revenue";
+      } else if (line.kind === "band" && line.flat) {
+        label = "Share";
+        detail = percent(line.rate) + " of net revenue";
+      } else if (line.kind === "band") {
+        var tier = tierName(line);
+        label = "Share, " + tier.charAt(0).toLowerCase() + tier.slice(1);
+        detail = percent(line.rate) + " of " + money(line.revenue);
+      } else if (line.kind === "share") {
+        label = "Share, all tiers";
+        detail = line.tierMode === "marginal" ? "Each rate applies only to revenue inside its tier" : "The reached tier's rate applies to all revenue";
+      } else if (line.kind === "guarantee") {
+        label = "Minimum guarantee";
+        detail = "Raises the payout from " + money(line.before) + " to " + money(line.after);
+      } else if (line.kind === "cap") {
+        label = "Cap";
+        detail = "Lowers the payout from " + money(line.before) + " to " + money(line.after);
+      } else if (line.kind === "payout") {
+        label = "Payout for this period";
+      } else if (line.kind === "balance") {
+        label = "Held balance brought in";
+        if (line.amount > 0) detail = "Owed from earlier periods";
+      } else if (line.kind === "payable") {
+        label = "Paid now";
+        if (line.isHeld) detail = money(line.total) + " is under the " + money(line.threshold) + " payout threshold, so it is held";
+        else if (item.result.balance > 0) detail = "The payout plus the held balance";
+      } else if (line.kind === "carry") {
+        label = "Balance carried forward";
+      }
+      return { label: label, detail: detail, amount: line.amount };
+    });
+    var terms = parts.terms.map(function (term) {
+      var value;
+      if (term.name === "tiers") value = tiersText(term).replace(/^Tiers /, "");
+      else if (term.name === "rate" || term.name === "deductions") value = percent(term.value);
+      else value = term.value === null || term.value === 0 ? "None" : money(term.value);
+      var source = term.fromFile ? "From the file" : "From the page";
+      if (term.name === "balance" && !term.fromFile) source = "Not in the file";
+      return { label: TERM_NAMES[term.name], value: value, source: source };
+    });
+    return { lines: lines, terms: terms };
+  }
+
+  function headRow(titles) {
+    var head = make("thead");
+    var row = make("tr");
+    titles.forEach(function (title) {
+      var cell = make("th", "", title);
+      cell.scope = "col";
+      row.appendChild(cell);
+    });
+    head.appendChild(row);
+    return head;
+  }
+
+  function wrapTable(table) {
+    var wrap = make("div", "table-wrap");
+    wrap.appendChild(table);
+    return wrap;
+  }
+
+  // Shows the statement in place of the rest of the page. opener is the
+  // button that asked for it, so focus can go back there.
+  function openStatement(item, opener) {
+    if (!state.batch) return;
+    var text = statementText(item);
+    var body = byId("statement-body");
+    body.textContent = "";
+    body.appendChild(make("p", "statement-name", String(item.partner || "").trim() || "No name"));
+    body.appendChild(make("p", "statement-note", STATEMENT_NOTE));
+
+    var lines = make("table");
+    lines.appendChild(make("caption", "", "Payout for this period"));
+    lines.appendChild(headRow(["Line", "Detail", "Amount"]));
+    lines.querySelector("th:last-child").className = "amount";
+    var lineRows = make("tbody");
+    text.lines.forEach(function (line) {
+      var row = make("tr");
+      var name = make("th", "", line.label);
+      name.scope = "row";
+      row.appendChild(name);
+      row.appendChild(make("td", "", line.detail));
+      row.appendChild(make("td", "amount", money(line.amount)));
+      lineRows.appendChild(row);
+    });
+    lines.appendChild(lineRows);
+    body.appendChild(wrapTable(lines));
+
+    var terms = make("table");
+    terms.appendChild(make("caption", "", "Terms used"));
+    terms.appendChild(headRow(["Term", "Value", "Source"]));
+    var termRows = make("tbody");
+    text.terms.forEach(function (term) {
+      var row = make("tr");
+      var name = make("th", "", term.label);
+      name.scope = "row";
+      row.appendChild(name);
+      row.appendChild(make("td", "", term.value));
+      row.appendChild(make("td", "", term.source));
+      termRows.appendChild(row);
+    });
+    terms.appendChild(termRows);
+    body.appendChild(wrapTable(terms));
+
+    state.opener = opener;
+    document.body.classList.add("statement-open");
+    byId("statement").hidden = false;
+    byId("statement-title").focus();
+    window.scrollTo(0, 0);
+  }
+
+  function closeStatement() {
+    if (byId("statement").hidden) return;
+    byId("statement").hidden = true;
+    document.body.classList.remove("statement-open");
+    byId("statement-body").textContent = "";
+    var opener = state.opener;
+    state.opener = null;
+    if (opener && document.body.contains(opener)) opener.focus();
+    else byId("batch-title").focus();
+  }
+
+  // One file with every partner's statement, a line of the file per line of
+  // the statement.
+  function exportStatements() {
+    if (!state.batch) return;
+    var rows = [["Partner", "Section", "Line", "Detail", "Amount"]];
+    state.batch.current.rows.forEach(function (item) {
+      var text = statementText(item);
+      text.lines.forEach(function (line) {
+        // A negative amount is rounded the way the same amount is in the payout sheet.
+        rows.push([item.partner, "Statement", line.label, line.detail, line.amount < 0 ? -cents2(-line.amount) : cents2(line.amount)]);
+      });
+      text.terms.forEach(function (term) {
+        rows.push([item.partner, "Terms used", term.label, term.value + " (" + term.source.toLowerCase() + ")", ""]);
+      });
+      rows.push([item.partner, "Note", STATEMENT_NOTE, "", ""]);
+    });
+    saveCsv(rows, "partner-statements.csv");
+  }
+
+  // Every download is built in the browser, written by the safe CSV writer,
+  // and saved straight to the device.
+  function saveCsv(rows, fileName) {
     var blob = new Blob(["\ufeff" + Csv.serialize(rows)], { type: "text/csv;charset=utf-8" });
     var url = URL.createObjectURL(blob);
     var link = make("a");
     link.href = url;
-    link.download = "partner-payouts.csv";
+    link.download = fileName;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -1097,6 +1282,14 @@
     renderBatch();
   });
   byId("export").addEventListener("click", exportBatch);
+  byId("export-statements").addEventListener("click", exportStatements);
+  byId("statement-back").addEventListener("click", closeStatement);
+  byId("statement-print").addEventListener("click", function () {
+    window.print();
+  });
+  byId("statement").addEventListener("keydown", function (event) {
+    if (event.key === "Escape") closeStatement();
+  });
   ["inputs", "proposed-inputs"].forEach(function (id) {
     byId(id).addEventListener("submit", function (event) {
       event.preventDefault();

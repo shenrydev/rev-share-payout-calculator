@@ -124,6 +124,84 @@ test("a long or deeply repeated tiers cell is refused quickly", () => {
   assert.ok(Date.now() - started < 1000);
 });
 
+test("both downloads are saved by one function, and no script opens a window", () => {
+  const app = read("app.js");
+  assert.equal([...app.matchAll(/\.download = /g)].length, 1);
+  assert.equal([...app.matchAll(/createObjectURL\(/g)].length, 1);
+  assert.match(app, /saveCsv\(rows, "partner-payouts\.csv"\)/);
+  assert.match(app, /saveCsv\(rows, "partner-statements\.csv"\)/);
+  for (const name of scripts) assert.doesNotMatch(read(name), /window\.open|\.open\(|document\.domain|postMessage|execCommand/, `${name} opens a window or talks to one`);
+});
+
+test("statements keep hostile partner names as text and never repeat a bad cell", () => {
+  const { serialize, parse } = require("../csv.js");
+  const { batch, statement } = require("../payout.js");
+  const deal = { model: "flat", rate: 30, deductions: 5, guarantee: 0, cap: null, threshold: 50 };
+  const hostile = ['=HYPERLINK("x")', "+1+1", "-2+3", "@SUM(A1)", "\t=1+1", "<script>alert(1)</script>", '"><img src=x onerror=alert(1)>', "__proto__", "constructor"];
+  const result = batch(
+    deal,
+    hostile.flatMap((cell) => [
+      { partner: cell, gross: 100, terms: { rate: "40%", balance: "5" } },
+      { partner: cell, gross: 100, terms: {} },
+    ]),
+    { combine: true },
+  );
+  assert.equal(result.rows.length, hostile.length);
+  // The statement holds numbers and fixed words only. The name is not in it.
+  const rows = [];
+  for (const row of result.rows) {
+    assert.equal(row.count, 2);
+    const parts = statement(row);
+    assert.doesNotMatch(JSON.stringify(parts), /HYPERLINK|SUM|script|onerror|proto|constructor/);
+    for (const line of parts.lines) {
+      assert.equal(typeof line.amount, "number");
+      rows.push([row.partner, "Statement", line.kind, "", line.amount]);
+    }
+  }
+  // Written the way the statements download writes them, every formula-like
+  // name gets its leading apostrophe on every line, and reads back as text.
+  const text = serialize(rows);
+  const back = parse("Partner,Section,Line,Detail,Amount\r\n" + text);
+  assert.equal(back.rows.length, rows.length);
+  for (const line of back.rows) {
+    assert.doesNotMatch(line[0], /^[=+\-@\t\r]/);
+    assert.ok(hostile.includes(line[0]) || hostile.includes(line[0].slice(1)));
+  }
+  assert.equal(back.rows.filter((line) => line[0].startsWith("'")).length, rows.filter((row) => /^[=+\-@\t]/.test(row[0])).length);
+});
+
+test("the statement says it is an estimate and carries no payment details", () => {
+  const app = read("app.js");
+  assert.match(app, /var STATEMENT_NOTE = "This is an estimate worked out from the terms entered\. It is not an invoice\.";/);
+  assert.match(app, /make\("p", "statement-note", STATEMENT_NOTE\)/);
+  assert.match(app, /rows\.push\(\[item\.partner, "Note", STATEMENT_NOTE, "", ""\]\)/);
+  assert.doesNotMatch(app, /\b(iban|swift|routing|account number|bank|wire|remit|invoice number|due date)\b/i);
+  const section = html.match(/<section id="statement"[\s\S]*?<\/section>/)[0];
+  assert.doesNotMatch(section, /<img|<svg|<a\s|logo/i);
+});
+
+test("a 50,000 row file with hostile names is paid, added up, and turned into statements quickly", () => {
+  const { batch, statement } = require("../payout.js");
+  const deal = { model: "flat", rate: 30, deductions: 5, guarantee: 0, cap: null, threshold: 50 };
+  const rows = [];
+  for (let i = 0; i < 50000; i++) {
+    rows.push({
+      partner: (i % 3 === 0 ? "=cmd|" : "<b>") + (i % 30000),
+      gross: 100 + (i % 7),
+      terms: { rate: i % 2 ? "35%" : "", tiers: i % 2 ? "" : "20% to 100; 40% above", cap: "500", balance: "" },
+    });
+  }
+  const started = Date.now();
+  const each = batch(deal, rows);
+  const added = batch(deal, rows, { combine: true });
+  let lines = 0;
+  for (const row of each.rows) lines += statement(row).lines.length;
+  assert.ok(Date.now() - started < 3000, "took " + (Date.now() - started) + " ms");
+  assert.equal(each.rows.length + each.skipped, 50000);
+  assert.deepEqual(added.combined, { rows: 50000, partners: 30000 });
+  assert.ok(lines > 400000);
+});
+
 test("the chart is built node by node, with no inline styles or handlers", () => {
   for (const name of scripts) {
     const text = read(name);

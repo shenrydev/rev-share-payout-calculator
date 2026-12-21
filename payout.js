@@ -666,6 +666,65 @@
     };
   }
 
+  // The lines of one partner's statement, as numbers. The page puts the
+  // words around them.
+  // row: one entry of batch().rows.
+  // Returns { lines, terms }.
+  // lines, in order, each with a kind and an amount:
+  //   "gross": gross revenue. count is how many rows were added up.
+  //   "deductions": what came off, as a negative amount. rate is the percent.
+  //   "net": net revenue.
+  //   "band": the share from one tier, or from the flat rate. Carries from,
+  //           upTo, rate, and revenue. flat is true for a flat rate.
+  //   "share": the bands added up. Only there for tiers. Carries tierMode.
+  //   "guarantee" or "cap": only there when it changed the payout. amount is
+  //           the change, so share plus this is the payout. Carries before
+  //           and after.
+  //   "payout": this period's payout, after the guarantee and the cap.
+  //   "balance": the held balance brought in.
+  //   "payable": what is paid now. Carries total, threshold, and isHeld.
+  //   "carry": the balance carried forward.
+  // terms: [{ name, value, fromFile }] for the share ("rate", or "tiers" with
+  //   tiers and tierMode in place of value), "deductions", "guarantee", "cap"
+  //   (value null for none), "threshold", and "balance".
+  function statement(row) {
+    var result = row.result;
+    var deal = row.deal;
+    var flat = deal.model === "flat";
+    function fromFile(name) {
+      return row.fromFile.indexOf(name) !== -1;
+    }
+
+    var lines = [
+      { kind: "gross", amount: result.gross, count: row.count || 1 },
+      { kind: "deductions", amount: result.deducted === 0 ? 0 : -result.deducted, rate: deal.deductions },
+      { kind: "net", amount: result.net },
+    ];
+    result.bands.forEach(function (band) {
+      lines.push({ kind: "band", amount: band.share, from: band.from, upTo: band.upTo, rate: band.rate, revenue: band.revenue, flat: flat });
+    });
+    if (!flat) lines.push({ kind: "share", amount: result.share, tierMode: deal.tierMode });
+    if (result.adjustment) {
+      lines.push({ kind: result.adjustment, amount: result.payout - result.share, before: result.share, after: result.payout });
+    }
+    lines.push({ kind: "payout", amount: result.payout });
+    lines.push({ kind: "balance", amount: result.balance });
+    lines.push({ kind: "payable", amount: result.payable, total: result.balance + result.payout, threshold: deal.threshold, isHeld: result.carry > 0 });
+    lines.push({ kind: "carry", amount: result.carry });
+
+    var terms = [
+      flat
+        ? { name: "rate", value: deal.rate, fromFile: fromFile("rate") }
+        : { name: "tiers", tiers: deal.tiers, tierMode: deal.tierMode, fromFile: fromFile("tiers") },
+      { name: "deductions", value: deal.deductions, fromFile: fromFile("deductions") },
+      { name: "guarantee", value: deal.guarantee, fromFile: fromFile("guarantee") },
+      { name: "cap", value: deal.cap, fromFile: fromFile("cap") },
+      { name: "threshold", value: deal.threshold, fromFile: fromFile("threshold") },
+      { name: "balance", value: result.balance, fromFile: Boolean(row.balanceFromFile) },
+    ];
+    return { lines: lines, terms: terms };
+  }
+
   var api = {
     validateDeal: validateDeal,
     settle: settle,
@@ -677,6 +736,7 @@
     formatTiers: formatTiers,
     batch: batch,
     groupRows: groupRows,
+    statement: statement,
     parseAmount: parseAmount,
     MAX_MONEY: MAX_MONEY,
     MAX_TIERS: MAX_TIERS,

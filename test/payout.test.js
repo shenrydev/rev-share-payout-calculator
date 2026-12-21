@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validateDeal, settle, calculate, compare, sensitivity, batch, groupRows, rowDeal, parseTiers, formatTiers, parseAmount } = require("../payout.js");
+const { validateDeal, settle, calculate, compare, sensitivity, batch, groupRows, statement, rowDeal, parseTiers, formatTiers, parseAmount } = require("../payout.js");
 const csv = require("../csv.js");
 
 const flat = (over) => Object.assign({ model: "flat", rate: 30, deductions: 0, guarantee: 0, cap: null, threshold: 0 }, over);
@@ -649,4 +649,95 @@ test("50,000 rows are added up quickly, whether they are many partners or one", 
   assert.equal(first.totals.gross, 500000);
   assert.deepEqual(second.combined, { rows: 50000, partners: 1 });
   assert.equal(second.rows[0].count, 50000);
+});
+
+test("a statement lists the steps from gross revenue to what is paid, and they add up", () => {
+  const out = batch(
+    flat({ deductions: 5, threshold: 50 }),
+    [
+      { partner: "Tiers", gross: 58600, terms: { tiers: "20% to 10000; 30% to 50000; 40% above" } },
+      { partner: "Capped", gross: 84200, terms: { rate: "35%", cap: "25000" } },
+      { partner: "Lifted", gross: 22480, terms: { rate: "40", guarantee: "10000" } },
+      { partner: "Held", gross: 60, terms: { balance: "12" } },
+      { partner: "Held", gross: 60, terms: {} },
+      { partner: "Paid", gross: 215, terms: { balance: "18.50" } },
+      { partner: "Zero", gross: 0, terms: { deductions: "0", balance: "0" } },
+    ],
+    { combine: true },
+  );
+  const by = (name) => statement(out.rows.find((row) => row.partner === name));
+  const kinds = (parts) => parts.lines.map((line) => line.kind);
+  const amount = (parts, kind) => parts.lines.find((line) => line.kind === kind).amount;
+
+  const tiers = by("Tiers");
+  assert.deepEqual(kinds(tiers), ["gross", "deductions", "net", "band", "band", "band", "share", "payout", "balance", "payable", "carry"]);
+  assert.deepEqual(tiers.lines.map((line) => Math.round(line.amount * 100) / 100), [58600, -2930, 55670, 2000, 12000, 2268, 16268, 16268, 0, 16268, 0]);
+  assert.deepEqual(tiers.lines[4], { kind: "band", amount: 12000, from: 10000, upTo: 50000, rate: 30, revenue: 40000, flat: false });
+  assert.equal(tiers.lines[6].tierMode, "marginal");
+  assert.deepEqual(tiers.terms[0], { name: "tiers", tiers: out.rows[0].deal.tiers, tierMode: "marginal", fromFile: true });
+  assert.deepEqual(tiers.terms.map((term) => term.name), ["tiers", "deductions", "guarantee", "cap", "threshold", "balance"]);
+  assert.deepEqual(tiers.terms.map((term) => term.fromFile), [true, false, false, false, false, false]);
+
+  const capped = by("Capped");
+  assert.deepEqual(kinds(capped), ["gross", "deductions", "net", "band", "cap", "payout", "balance", "payable", "carry"]);
+  near(amount(capped, "band") + amount(capped, "cap"), 25000);
+  near(amount(capped, "cap"), -2996.5);
+  assert.equal(capped.lines[3].flat, true);
+  assert.deepEqual(capped.terms.map((term) => [term.name, term.value, term.fromFile]), [
+    ["rate", 35, true],
+    ["deductions", 5, false],
+    ["guarantee", 0, false],
+    ["cap", 25000, true],
+    ["threshold", 50, false],
+    ["balance", 0, false],
+  ]);
+
+  const lifted = by("Lifted");
+  assert.deepEqual(kinds(lifted), ["gross", "deductions", "net", "band", "guarantee", "payout", "balance", "payable", "carry"]);
+  near(amount(lifted, "guarantee"), 10000 - 8542.4);
+  near(lifted.lines[4].before, 8542.4);
+  assert.equal(lifted.lines[4].after, 10000);
+
+  // 34.20 this period and 12 held is 46.20, under the threshold of 50.
+  const held = by("Held");
+  assert.equal(held.lines[0].count, 2);
+  near(amount(held, "payout"), 34.2);
+  assert.equal(amount(held, "balance"), 12);
+  assert.equal(amount(held, "payable"), 0);
+  near(amount(held, "carry"), 46.2);
+  const payable = held.lines.find((line) => line.kind === "payable");
+  assert.equal(payable.isHeld, true);
+  near(payable.total, 46.2);
+  assert.equal(payable.threshold, 50);
+  assert.equal(held.terms[5].fromFile, true);
+
+  const paid = by("Paid");
+  near(amount(paid, "payable"), 61.2825 + 18.5);
+  assert.equal(amount(paid, "carry"), 0);
+  assert.equal(paid.lines.find((line) => line.kind === "payable").isHeld, false);
+
+  // No deductions is a plain zero, and a balance of zero in the file still came from the file.
+  const zero = by("Zero");
+  assert.ok(Object.is(amount(zero, "deductions"), 0));
+  assert.deepEqual(zero.terms[5], { name: "balance", value: 0, fromFile: true });
+  assert.equal(zero.terms[1].fromFile, true);
+
+  // In every statement the steps add up.
+  for (const row of out.rows) {
+    const parts = statement(row);
+    near(amount(parts, "gross") + amount(parts, "deductions"), amount(parts, "net"));
+    const bands = parts.lines.filter((line) => line.kind === "band").reduce((sum, line) => sum + line.amount, 0);
+    const change = parts.lines.filter((line) => line.kind === "guarantee" || line.kind === "cap").reduce((sum, line) => sum + line.amount, 0);
+    near(bands + change, amount(parts, "payout"));
+    near(amount(parts, "payout") + amount(parts, "balance"), amount(parts, "payable") + amount(parts, "carry"));
+  }
+});
+
+test("a statement for whole tiers puts all the revenue in the reached tier", () => {
+  const out = batch(flat(), [{ partner: "W", gross: 38000, terms: { tiers: "20% to 10000; 30% to 50000; 40% above (whole)" } }]);
+  const parts = statement(out.rows[0]);
+  assert.deepEqual(parts.lines.filter((line) => line.kind === "band").map((line) => [line.revenue, line.amount]), [[0, 0], [38000, 11400], [0, 0]]);
+  assert.equal(parts.lines.find((line) => line.kind === "share").tierMode, "whole");
+  assert.equal(out.rows[0].count, 1);
+  assert.equal(parts.lines[0].count, 1);
 });

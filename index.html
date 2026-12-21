@@ -183,7 +183,7 @@
       </section>
 
       <section class="panel" aria-labelledby="batch-title">
-        <h2 id="batch-title">4. Payouts for every partner</h2>
+        <h2 id="batch-title" tabindex="-1">4. Payouts for every partner</h2>
         <p class="help">
           Upload a CSV with a partner name column and a revenue column. Each partner's payout is
           worked out under the deal above, or under that partner's own terms if the file has them.
@@ -298,7 +298,12 @@
           </div>
           <div class="actions">
             <button type="button" id="export" class="button">Download payouts as CSV</button>
+            <button type="button" id="export-statements" class="button">Download statements as CSV</button>
           </div>
+          <p class="help">
+            The Statement button on each row opens a plain statement for that partner that you
+            can print.
+          </p>
           <div class="table-wrap">
             <table>
               <thead>
@@ -309,6 +314,15 @@
           </div>
           <button type="button" id="more" class="button" hidden>Show more partners</button>
         </div>
+      </section>
+
+      <section id="statement" class="panel statement" aria-labelledby="statement-title" hidden>
+        <h2 id="statement-title" tabindex="-1">Partner statement</h2>
+        <div class="actions statement-actions">
+          <button type="button" id="statement-back" class="button">Back to all partners</button>
+          <button type="button" id="statement-print" class="button">Print</button>
+        </div>
+        <div id="statement-body"></div>
       </section>
 
       <footer>

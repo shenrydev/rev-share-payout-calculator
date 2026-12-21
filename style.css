@@ -640,6 +640,88 @@ td:first-child {
   margin-top: 1rem;
 }
 
+/* A partner statement takes the place of the rest of the page while it is
+   open, on screen and on paper. */
+.statement-open main > :not(.statement) {
+  display: none;
+}
+
+.statement-open .statement {
+  margin-top: 0;
+}
+
+.statement-actions {
+  margin: 0 0 1.25rem;
+}
+
+.statement-name {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 650;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.statement-note {
+  margin: 0.4rem 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.statement caption {
+  padding: 1.5rem 0 0.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.statement tbody th {
+  font-weight: 500;
+}
+
+/* Three short columns. They give up their usual width so the statement fits
+   a narrow screen and a printed page. */
+.statement th,
+.statement td {
+  min-width: 0;
+}
+
+.statement .amount {
+  padding-right: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Printing with a statement open prints the statement alone, dark on white,
+   with no buttons. */
+@media print {
+  .statement-open {
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --text: #000000;
+    --muted: #333333;
+    --border: #999999;
+  }
+
+  .statement-open main {
+    max-width: none;
+    padding: 0;
+  }
+
+  .statement-open .statement {
+    padding: 0;
+    border: 0;
+  }
+
+  .statement-open .statement-actions {
+    display: none;
+  }
+
+  .statement-open .table-wrap {
+    overflow: visible;
+  }
+}
+
 footer {
   margin-top: 2.5rem;
   color: var(--muted);
