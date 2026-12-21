@@ -5,7 +5,8 @@
 //   2. Apply the share: one flat rate, or tiers.
 //   3. Raise the result to the minimum guarantee, if there is one.
 //   4. Lower it to the cap, if there is one.
-//   5. Hold it for later if it is under the payout threshold.
+//   5. Add any balance held from earlier periods. Pay the total if it reaches
+//      the payout threshold. If not, hold it and carry it forward.
 
 (function (root) {
   "use strict";
@@ -122,19 +123,43 @@
     return { share: total, bands: bands };
   }
 
+  // Decides what is paid now and what is carried forward.
+  // payout: this period's payout, after the guarantee and the cap.
+  // balance: what is held from earlier periods and not yet paid.
+  // The two are added. If the total reaches the threshold, all of it is paid
+  // and nothing is carried. If not, nothing is paid and the total is carried.
+  // The guarantee and the cap never see the balance. They apply to this
+  // period's payout only.
+  // Returns { total, payable, held, carry }. held is the part of this
+  // period's payout that is not paid now.
+  function settle(payout, threshold, balance) {
+    var total = balance + payout;
+    var isHeld = total > 0 && total < threshold;
+    return {
+      total: total,
+      payable: isHeld ? 0 : total,
+      held: isHeld ? payout : 0,
+      carry: isHeld ? total : 0,
+    };
+  }
+
   // Works out one period's payout for one partner. The deal must be valid.
+  // balance is what is held from earlier periods. Leave it out for none.
   // Returns:
   //   gross, deducted, net: the revenue before and after deductions
   //   share: what the rate or tiers give
   //   payout: after the guarantee and the cap
-  //   payable: what is paid now. 0 when the payout is under the threshold.
-  //   held: what is carried to a later period
+  //   balance: the held balance that came in
+  //   payable: what is paid now, payout plus balance. 0 when that total is
+  //            under the threshold.
+  //   held: the part of this period's payout that is not paid now
+  //   carry: the balance to carry into the next period
   //   keep: what is left for you, net revenue minus payout. Can be negative
   //         when a guarantee is larger than the net revenue.
   //   effectiveRate: payout as a percent of gross
   //   adjustment: "guarantee", "cap", or "" for which rule changed the share
   //   bands: the tier breakdown
-  function calculate(deal, gross) {
+  function calculate(deal, gross, balance) {
     var deducted = (gross * deal.deductions) / 100;
     var net = gross - deducted;
     var shared = shareOf(deal, net);
@@ -148,15 +173,18 @@
       payout = deal.cap;
       adjustment = "cap";
     }
-    var isHeld = payout > 0 && payout < deal.threshold;
+    var before = isNumber(balance) ? balance : 0;
+    var settled = settle(payout, deal.threshold, before);
     return {
       gross: gross,
       deducted: deducted,
       net: net,
       share: shared.share,
       payout: payout,
-      payable: isHeld ? 0 : payout,
-      held: isHeld ? payout : 0,
+      balance: before,
+      payable: settled.payable,
+      held: settled.held,
+      carry: settled.carry,
       keep: net - payout,
       effectiveRate: gross === 0 ? 0 : (payout / gross) * 100,
       adjustment: adjustment,
@@ -255,18 +283,25 @@
     return { value: value };
   }
 
+  var ROW_BALANCE = { name: "balance", label: "held balance", percent: false };
+
   // Builds the deal for one partner from the deal on the page and the terms in
   // that partner's row of the file.
-  // terms: { rate, deductions, guarantee, cap, threshold } as text from the
-  // file. A blank or missing term uses the page deal. A row with its own rate
-  // is paid that flat rate, not the page's tiers.
-  // Returns { deal, fromFile, errors }. fromFile names the terms that came
-  // from the file. deal is null when errors is not empty.
+  // terms: { rate, deductions, guarantee, cap, threshold, balance } as text
+  // from the file. A blank or missing term uses the page deal. A row with its
+  // own rate is paid that flat rate, not the page's tiers. balance is the
+  // partner's held balance from earlier periods. Blank means none.
+  // Returns { deal, balance, fromFile, errors }. fromFile names the terms that
+  // came from the file. deal is null when errors is not empty.
   function rowDeal(page, terms) {
     var fromFile = [];
     var errors = [];
     var deal = page;
+    var balance = 0;
     if (terms) {
+      var held = readTerm(terms.balance, ROW_BALANCE);
+      if (held.error) errors.push(held.error);
+      else if (!held.blank) balance = held.value;
       ROW_TERMS.forEach(function (term) {
         var read = readTerm(terms[term.name], term);
         if (read.blank) return;
@@ -283,18 +318,20 @@
     if (errors.length === 0 && deal.cap !== null && deal.cap < deal.guarantee) {
       errors.push("the cap is lower than the minimum guarantee");
     }
-    return { deal: errors.length ? null : deal, fromFile: fromFile, errors: errors };
+    return { deal: errors.length ? null : deal, balance: balance, fromFile: fromFile, errors: errors };
   }
 
   // Works out payouts for many partners.
   // rows: [{ partner, gross, terms }]. terms is optional and holds that
-  // partner's own terms as text from the file. See rowDeal.
+  // partner's own terms and held balance as text from the file. See rowDeal.
   // A row whose gross is not a usable number, or whose terms are not usable,
   // is skipped, counted, and listed in problems with the reason.
   // Returns { rows: [{ partner, result, deal, fromFile }], skipped, problems,
   // totals }. problems: [{ index, partner, reason }]. index counts rows from 0.
+  // In totals, balance is what came in, carry is what goes to the next period,
+  // and heldPartners counts the partners with something to carry.
   function batch(deal, rows) {
-    var totals = { gross: 0, net: 0, payout: 0, payable: 0, held: 0, keep: 0, partners: 0, heldPartners: 0 };
+    var totals = { gross: 0, net: 0, payout: 0, balance: 0, payable: 0, held: 0, carry: 0, keep: 0, partners: 0, heldPartners: 0 };
     var out = [];
     var problems = [];
     rows.forEach(function (row, index) {
@@ -308,22 +345,25 @@
         problems.push({ index: index, partner: row.partner, reason: reasons.join(", ") });
         return;
       }
-      var result = calculate(own.deal, row.gross);
+      var result = calculate(own.deal, row.gross, own.balance);
       out.push({ partner: row.partner, result: result, deal: own.deal, fromFile: own.fromFile });
       totals.gross += result.gross;
       totals.net += result.net;
       totals.payout += result.payout;
+      totals.balance += result.balance;
       totals.payable += result.payable;
       totals.held += result.held;
+      totals.carry += result.carry;
       totals.keep += result.keep;
       totals.partners++;
-      if (result.held > 0) totals.heldPartners++;
+      if (result.carry > 0) totals.heldPartners++;
     });
     return { rows: out, skipped: problems.length, problems: problems, totals: totals };
   }
 
   var api = {
     validateDeal: validateDeal,
+    settle: settle,
     calculate: calculate,
     compare: compare,
     rowDeal: rowDeal,

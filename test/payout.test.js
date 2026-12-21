@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validateDeal, calculate, compare, batch, rowDeal, parseAmount } = require("../payout.js");
+const { validateDeal, settle, calculate, compare, batch, rowDeal, parseAmount } = require("../payout.js");
 
 const flat = (over) => Object.assign({ model: "flat", rate: 30, deductions: 0, guarantee: 0, cap: null, threshold: 0 }, over);
 const tiered = (over) =>
@@ -222,4 +222,74 @@ test("batch applies each row's own terms and reports the rows it skips", () => {
     { index: 3, partner: "D", reason: "the revenue is not a usable amount, the cap is negative" },
   ]);
   near(result.totals.payout, 900);
+});
+
+test("a held balance is added to this month's payout and paid once the total reaches the threshold", () => {
+  assert.deepEqual(settle(30, 50, 0), { total: 30, payable: 0, held: 30, carry: 30 });
+  assert.deepEqual(settle(30, 50, 15), { total: 45, payable: 0, held: 30, carry: 45 });
+  assert.deepEqual(settle(30, 50, 20), { total: 50, payable: 50, held: 0, carry: 0 });
+  assert.deepEqual(settle(30, 50, 45), { total: 75, payable: 75, held: 0, carry: 0 });
+  assert.deepEqual(settle(0, 50, 20), { total: 20, payable: 0, held: 0, carry: 20 });
+  assert.deepEqual(settle(0, 50, 0), { total: 0, payable: 0, held: 0, carry: 0 });
+  assert.deepEqual(settle(30, 0, 20), { total: 50, payable: 50, held: 0, carry: 0 });
+});
+
+test("three months under the threshold build up and then pay out in full", () => {
+  const deal = flat({ threshold: 50 });
+  const first = calculate(deal, 60);
+  near(first.payout, 18);
+  near(first.payable, 0);
+  near(first.carry, 18);
+  const second = calculate(deal, 60, first.carry);
+  near(second.payable, 0);
+  near(second.carry, 36);
+  const third = calculate(deal, 60, second.carry);
+  near(third.balance, 36);
+  near(third.payout, 18);
+  near(third.payable, 54);
+  near(third.held, 0);
+  near(third.carry, 0);
+});
+
+test("the guarantee and the cap apply to this month's payout before the balance is added", () => {
+  const capped = calculate(flat({ cap: 100 }), 1000, 40);
+  near(capped.payout, 100);
+  near(capped.payable, 140);
+  const lifted = calculate(flat({ guarantee: 100, threshold: 200 }), 100, 60);
+  near(lifted.payout, 100);
+  near(lifted.payable, 0);
+  near(lifted.carry, 160);
+  near(lifted.keep, 0);
+});
+
+test("a balance does not change the payout, what you keep, or the effective rate", () => {
+  const without = calculate(flat({ threshold: 100 }), 200);
+  const withBalance = calculate(flat({ threshold: 100 }), 200, 500);
+  assert.equal(withBalance.payout, without.payout);
+  assert.equal(withBalance.keep, without.keep);
+  assert.equal(withBalance.effectiveRate, without.effectiveRate);
+  near(withBalance.payable, 560);
+});
+
+test("batch reads a held balance from each row and totals what is carried forward", () => {
+  const result = batch(flat({ threshold: 100 }), [
+    { partner: "A", gross: 100, terms: { balance: "$50.00" } },
+    { partner: "B", gross: 100, terms: { balance: "70" } },
+    { partner: "C", gross: 100, terms: { balance: "" } },
+    { partner: "D", gross: 0, terms: { balance: "20" } },
+    { partner: "E", gross: 100, terms: { balance: "-5" } },
+    { partner: "F", gross: 100, terms: { balance: "soon" } },
+  ]);
+  assert.deepEqual(result.rows.map((row) => row.result.carry), [80, 0, 30, 20]);
+  assert.deepEqual(result.rows.map((row) => row.result.payable), [0, 100, 0, 0]);
+  assert.deepEqual(result.rows.map((row) => row.fromFile), [[], [], [], []]);
+  near(result.totals.balance, 140);
+  near(result.totals.payout, 90);
+  near(result.totals.payable, 100);
+  near(result.totals.held, 60);
+  near(result.totals.carry, 130);
+  assert.equal(result.totals.heldPartners, 3);
+  assert.deepEqual(result.problems.map((problem) => problem.reason), ["the held balance is negative", "the held balance is not a number"]);
+  // What came in plus what was earned equals what was paid plus what is carried.
+  near(result.totals.balance + result.totals.payout, result.totals.payable + result.totals.carry);
 });

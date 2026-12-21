@@ -48,6 +48,15 @@
               <p class="help">The revenue this partner drove, before any fees or refunds.</p>
               <p class="error" id="gross-error" role="alert" hidden></p>
             </div>
+            <div class="field">
+              <label for="balance">Balance held from earlier months ($)</label>
+              <input id="balance" type="text" inputmode="decimal" autocomplete="off" value="" />
+              <p class="help">
+                Payouts that were under the threshold and are not paid yet. It is added to this
+                month's payout. Leave blank for none.
+              </p>
+              <p class="error" id="balance-error" role="alert" hidden></p>
+            </div>
           </fieldset>
           <div id="deal-current"></div>
         </form>
@@ -71,10 +80,23 @@
               <dd id="effective">0%</dd>
             </div>
             <div>
-              <dt id="paid-label">Paid this month</dt>
+              <dt>Paid now</dt>
               <dd id="paid">$0</dd>
             </div>
+            <div>
+              <dt>Held now</dt>
+              <dd id="held">$0</dd>
+            </div>
+            <div>
+              <dt>Balance to carry forward</dt>
+              <dd id="carry">$0</dd>
+            </div>
           </dl>
+          <p class="help" id="balance-note"></p>
+          <p class="help">
+            The guarantee and the cap apply to this month's payout before the held balance is
+            added.
+          </p>
           <div id="bands" hidden>
             <h3>Tier breakdown</h3>
             <div class="table-wrap">
@@ -170,6 +192,8 @@
             Each of these is optional. A blank cell uses the deal above. A partner with its own
             share rate is paid that flat rate, not the tiers above. Tiers cannot be set in the
             file. The proposed deal, when you compare, is applied to every partner as it is.
+            The held balance is what each partner is owed from earlier months. It is added to
+            this month's payout after the guarantee and the cap.
           </p>
           <div class="columns columns-terms">
             <div class="field">
@@ -192,6 +216,10 @@
               <label for="col-threshold">Payout threshold column ($)</label>
               <select id="col-threshold"></select>
             </div>
+            <div class="field">
+              <label for="col-balance">Held balance column ($)</label>
+              <select id="col-balance"></select>
+            </div>
           </div>
           <dl class="stats stats-wide">
             <div>
@@ -209,6 +237,14 @@
             <div>
               <dt>You keep</dt>
               <dd id="batch-keep">$0</dd>
+            </div>
+            <div>
+              <dt>Paid now</dt>
+              <dd id="batch-paid">$0</dd>
+            </div>
+            <div>
+              <dt>Balance to carry forward</dt>
+              <dd id="batch-carry">$0</dd>
             </div>
           </dl>
           <p id="batch-note" class="help"></p>

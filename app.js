@@ -16,6 +16,9 @@
     { name: "cap", id: "col-cap", label: "cap", patterns: [/\bcap\b/i, /^max(imum)?(\s*payout)?$/i] },
     { name: "threshold", id: "col-threshold", label: "threshold", patterns: [/threshold/i, /^min(imum)?\s*payout$/i] },
   ];
+  // The optional column with each partner's held balance. It is not a term.
+  var BALANCE_COLUMN = { name: "balance", id: "col-balance", patterns: [/carry/i, /balance/i] };
+  var FILE_COLUMNS = TERM_COLUMNS.concat([BALANCE_COLUMN]);
 
   var whole = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
   var cents = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
@@ -257,6 +260,7 @@
     current: null,
     proposed: null,
     gross: NaN,
+    balance: 0,
     result: null,
     comparison: null,
     file: null,
@@ -316,8 +320,22 @@
     byId("net").textContent = money(result.net);
     byId("keep").textContent = money(result.keep);
     byId("effective").textContent = percent(result.effectiveRate);
-    byId("paid-label").textContent = result.held > 0 ? "Held, under the threshold" : "Paid this month";
-    byId("paid").textContent = money(result.held > 0 ? result.held : result.payable);
+    byId("paid").textContent = money(result.payable);
+    byId("held").textContent = money(result.held);
+    byId("carry").textContent = money(result.carry);
+
+    var owed = result.balance + result.payout;
+    var balanceNote = "";
+    if (result.carry > 0) {
+      balanceNote = money(owed) + " is under the " + money(state.current.threshold) + " payout threshold, so nothing is paid now.";
+      if (result.balance > 0) {
+        balanceNote = "This month's " + money(result.payout) + " plus " + money(result.balance) + " held from earlier months is " + money(owed) + ". That is under the " + money(state.current.threshold) + " payout threshold, so nothing is paid now.";
+      }
+    } else if (result.balance > 0) {
+      balanceNote = "Paid now is this month's " + money(result.payout) + " plus " + money(result.balance) + " held from earlier months.";
+    }
+    byId("balance-note").textContent = balanceNote;
+    byId("balance-note").hidden = balanceNote === "";
 
     var note = "";
     if (result.adjustment === "guarantee") {
@@ -411,12 +429,21 @@
     showError(byId("gross-error"), grossError);
     byId("gross").setAttribute("aria-invalid", grossError ? "true" : "false");
 
+    var balance = readNumber(byId("balance"), 0);
+    var balanceError = "";
+    if (isNaN(balance)) balanceError = "Enter the held balance as a number.";
+    else if (balance < 0) balanceError = "The held balance cannot be negative.";
+    else if (balance > RevShare.MAX_MONEY) balanceError = "The held balance is too large.";
+    showError(byId("balance-error"), balanceError);
+    byId("balance").setAttribute("aria-invalid", balanceError ? "true" : "false");
+
     state.gross = gross;
+    state.balance = balance;
     state.current = readCurrent();
-    var valid = !grossError && state.current !== null;
+    var valid = !grossError && !balanceError && state.current !== null;
     byId("results").classList.toggle("stale", !valid);
     byId("copy").disabled = !valid;
-    state.result = valid ? RevShare.calculate(state.current, gross) : null;
+    state.result = valid ? RevShare.calculate(state.current, gross, balance) : null;
     if (valid) renderResult();
 
     byId("compare").hidden = !comparing();
@@ -450,7 +477,9 @@
     if (deal.cap !== null) lines.push("Cap: " + money(deal.cap));
     if (deal.threshold > 0) lines.push("Payout threshold: " + money(deal.threshold));
     lines.push("Partner payout: " + money(result.payout) + " (" + percent(result.effectiveRate) + " of gross)");
-    if (result.held > 0) lines.push("Held this month, under the threshold.");
+    if (result.balance > 0) lines.push("Balance held from earlier months: " + money(result.balance));
+    lines.push("Paid now: " + money(result.payable));
+    if (result.carry > 0) lines.push("Held, under the threshold. Balance to carry forward: " + money(result.carry));
     lines.push("You keep: " + money(result.keep));
     if (state.comparison) {
       var comparison = state.comparison;
@@ -515,7 +544,7 @@
       ["col-partner", partnerGuess === -1 ? 0 : partnerGuess, false],
       ["col-revenue", revenueGuess === -1 ? parsed.headers.length - 1 : revenueGuess, false],
     ];
-    TERM_COLUMNS.forEach(function (column) {
+    FILE_COLUMNS.forEach(function (column) {
       picks.push([column.id, guess(parsed.headers, column.patterns), true]);
     });
     picks.forEach(function (item) {
@@ -557,11 +586,12 @@
   }
 
   function status(result) {
-    if (result.held > 0) return "Held, under threshold";
-    if (result.payout === 0) return "Nothing to pay";
-    if (result.adjustment === "guarantee") return "Pay, at the guarantee";
-    if (result.adjustment === "cap") return "Pay, at the cap";
-    return "Pay";
+    if (result.carry > 0) return "Held, under threshold";
+    if (result.payable === 0) return "Nothing to pay";
+    var text = "Pay";
+    if (result.adjustment === "guarantee") text = "Pay, at the guarantee";
+    if (result.adjustment === "cap") text = "Pay, at the cap";
+    return result.balance > 0 ? text + ", with the held balance" : text;
   }
 
   // The terms one partner got, as short text.
@@ -598,17 +628,18 @@
 
     var partnerColumn = Number(byId("col-partner").value);
     var revenueColumn = Number(byId("col-revenue").value);
-    var termColumns = TERM_COLUMNS.map(function (column) {
+    var fileColumns = FILE_COLUMNS.map(function (column) {
       return { name: column.name, index: Number(byId(column.id).value) };
     }).filter(function (column) {
       return column.index !== -1;
     });
-    var ownTerms = termColumns.length > 0;
+    var ownBalance = Number(byId(BALANCE_COLUMN.id).value) !== -1;
+    var ownTerms = fileColumns.length > (ownBalance ? 1 : 0);
     var rows = file.rows.map(function (row) {
       var item = { partner: row[partnerColumn], gross: RevShare.parseAmount(row[revenueColumn]) };
-      if (ownTerms) {
+      if (fileColumns.length > 0) {
         item.terms = {};
-        termColumns.forEach(function (column) {
+        fileColumns.forEach(function (column) {
           item.terms[column.name] = row[column.index];
         });
       }
@@ -625,13 +656,15 @@
         proposed.payout += next.payout;
       });
     }
-    state.batch = { current: batch, proposed: proposed, ownTerms: ownTerms };
+    state.batch = { current: batch, proposed: proposed };
 
     var totals = batch.totals;
     byId("batch-partners").textContent = count.format(totals.partners);
     byId("batch-gross").textContent = money(totals.gross);
     byId("batch-payout").textContent = money(totals.payout);
     byId("batch-keep").textContent = money(totals.keep);
+    byId("batch-paid").textContent = money(totals.payable);
+    byId("batch-carry").textContent = money(totals.carry);
 
     var notes = [];
     if (ownTerms) {
@@ -640,8 +673,11 @@
       }).length;
       notes.push(plural(withOwn, "partner") + (withOwn === 1 ? " has" : " have") + " terms from the file. The rest use the deal on the page.");
     }
+    if (totals.balance > 0) {
+      notes.push(money(totals.balance) + " of held balance came in from earlier months.");
+    }
     if (totals.heldPartners > 0) {
-      notes.push(money(totals.held) + " is held for " + plural(totals.heldPartners, "partner") + " under the payout threshold, so " + money(totals.payable) + " is paid now.");
+      notes.push(money(totals.carry) + " is carried forward for " + plural(totals.heldPartners, "partner") + " under the payout threshold, so " + money(totals.payable) + " is paid now.");
     }
     if (proposed) {
       notes.push("Under the proposed deal the total payout is " + money(proposed.payout) + " (" + signedMoney(proposed.payout - totals.payout) + ").");
@@ -665,6 +701,7 @@
     var head = byId("batch-head");
     head.textContent = "";
     var titles = ["Partner", "Gross revenue", "Payout", "Effective rate", "Status"];
+    if (ownBalance) titles.push("Held balance in", "Paid now", "Carry forward");
     if (ownTerms) titles.push("Terms", "Terms from the file");
     if (proposed) titles.push("Proposed payout", "Change");
     titles.forEach(function (title) {
@@ -680,6 +717,11 @@
       row.appendChild(make("td", "", money(item.result.payout)));
       row.appendChild(make("td", "", percent(item.result.effectiveRate)));
       row.appendChild(make("td", "", status(item.result)));
+      if (ownBalance) {
+        row.appendChild(make("td", "", money(item.result.balance)));
+        row.appendChild(make("td", "", money(item.result.payable)));
+        row.appendChild(make("td", "", money(item.result.carry)));
+      }
       if (ownTerms) {
         row.appendChild(make("td", "", termsText(item.deal)));
         row.appendChild(make("td", "", fromFileText(item.fromFile)));
@@ -705,7 +747,7 @@
   function exportBatch() {
     if (!state.batch) return;
     var proposed = state.batch.proposed;
-    var header = ["Partner", "Gross revenue", "Deductions", "Net revenue", "Payout", "Paid now", "Held", "Effective rate %", "Status"];
+    var header = ["Partner", "Gross revenue", "Deductions", "Net revenue", "Payout", "Held balance in", "Paid now", "Held", "Balance to carry forward", "Effective rate %", "Status"];
     header.push("Share type", "Share rate %", "Deductions %", "Minimum guarantee", "Cap", "Payout threshold", "Terms from the file");
     if (proposed) header.push("Proposed payout", "Change");
     var rows = [header];
@@ -718,8 +760,10 @@
         cents2(result.deducted),
         cents2(result.net),
         cents2(result.payout),
+        cents2(result.balance),
         cents2(result.payable),
         cents2(result.held),
+        cents2(result.carry),
         cents2(result.effectiveRate),
         status(result),
         deal.model === "flat" ? "Flat" : "Tiers",
@@ -750,6 +794,7 @@
   }
 
   byId("gross").addEventListener("input", update);
+  byId("balance").addEventListener("input", update);
   byId("compare-on").addEventListener("change", update);
   byId("file").addEventListener("change", function (event) {
     loadFile(event.target.files[0]);
@@ -782,7 +827,7 @@
   });
   ["col-partner", "col-revenue"]
     .concat(
-      TERM_COLUMNS.map(function (column) {
+      FILE_COLUMNS.map(function (column) {
         return column.id;
       }),
     )
