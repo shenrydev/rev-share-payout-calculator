@@ -348,8 +348,8 @@
     return negative ? -amount : amount;
   }
 
-  // The terms a partner file can set for one partner. Tiers are not in this
-  // list. They stay on the deal on the page.
+  // The flat terms a partner file can set for one partner. Tiers are read
+  // on their own, by parseTiers.
   var ROW_TERMS = [
     { name: "rate", label: "share rate", percent: true },
     { name: "deductions", label: "deductions rate", percent: true },
@@ -376,27 +376,111 @@
   }
 
   var ROW_BALANCE = { name: "balance", label: "held balance", percent: false };
+  var MAX_TIERS_TEXT = 400;
+
+  // Reads tiers written as text in one cell of a partner file:
+  //   20% to 10000; 30% to 50000; 40% above
+  // Each tier but the last is a rate, the word "to", and the net revenue the
+  // tier runs up to. The last is a rate and the word "above". One tier alone
+  // is written "30% above". "(whole)" or "(marginal)" may follow the last
+  // tier. Marginal is used when neither is there.
+  // The limits are the ones validateDeal sets: 8 tiers at most, rising
+  // amounts, rates from 0 to 100. A rate between 0 and 1 with no percent sign
+  // is refused, as it is for a flat rate.
+  // Returns { blank }, { error }, or { tiers, tierMode }. The error names the
+  // tier that is wrong and never repeats what the cell held, apart from a
+  // number it has read.
+  function parseTiers(cell) {
+    var text = cell === null || cell === undefined ? "" : String(cell).trim();
+    if (text === "") return { blank: true };
+    if (text.length > MAX_TIERS_TEXT) return { error: "the tiers text is too long" };
+    var tierMode = "marginal";
+    var mode = /\(\s*(whole|marginal)\s*\)$/i.exec(text);
+    if (mode) {
+      tierMode = mode[1].toLowerCase();
+      text = text.slice(0, mode.index).trim();
+    }
+    var parts = text.split(";");
+    if (parts.length > MAX_TIERS) return { error: "the tiers list more than " + MAX_TIERS + " tiers" };
+    for (var blank = 0; blank < parts.length; blank++) {
+      if (parts[blank].trim() === "") return { error: "tier " + (blank + 1) + " of the tiers is blank" };
+    }
+    var tiers = [];
+    var previous = 0;
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i].trim();
+      var where = "tier " + (i + 1) + " of the tiers";
+      var last = i === parts.length - 1;
+      var match = last ? /^(.*\S)\s+above$/i.exec(part) : /^(.*\S)\s+to\s+(\S.*)$/i.exec(part);
+      if (!match) {
+        if (last) return { error: where + ", the last one, is not written as a rate and the word above. Write it like 40% above" };
+        return { error: where + " is not written as a rate, the word to, and an amount. Write it like 20% to 10000" };
+      }
+      var rate = readTerm(match[1], { label: "rate in " + where, percent: true });
+      if (rate.error) return { error: rate.error };
+      if (last) {
+        tiers.push({ upTo: null, rate: rate.value });
+        break;
+      }
+      var upTo = readTerm(match[2], { label: "amount in " + where, percent: false });
+      if (upTo.error) return { error: upTo.error };
+      if (upTo.value <= previous) {
+        return { error: "the amount in " + where + " is not higher than " + (i === 0 ? "zero" : "the tier before it") };
+      }
+      tiers.push({ upTo: upTo.value, rate: rate.value });
+      previous = upTo.value;
+    }
+    return { tiers: tiers, tierMode: tierMode };
+  }
+
+  // A number as plain digits, never in the 1e-7 form, so it reads back.
+  function plainNumber(value) {
+    var text = String(value);
+    return /e/i.test(text) ? value.toFixed(12).replace(/\.?0+$/, "") : text;
+  }
+
+  // Writes tiers as the text parseTiers reads, so a download reads back the
+  // same way. Every rate carries its percent sign and the mode is always named.
+  function formatTiers(tiers, tierMode) {
+    return (
+      tiers
+        .map(function (tier) {
+          return plainNumber(tier.rate) + "%" + (tier.upTo === null ? " above" : " to " + plainNumber(tier.upTo));
+        })
+        .join("; ") +
+      " (" + tierMode + ")"
+    );
+  }
 
   // Builds the deal for one partner from the deal on the page and the terms in
   // that partner's row of the file.
-  // terms: { rate, deductions, guarantee, cap, threshold, balance } as text
-  // from the file. A blank or missing term uses the page deal. A row with its
-  // own rate is paid that flat rate, not the page's tiers. balance is the
-  // partner's held balance from earlier periods. Blank means none.
-  // Returns { deal, balance, fromFile, errors }. fromFile names the terms that
-  // came from the file. deal is null when errors is not empty.
+  // terms: { rate, tiers, deductions, guarantee, cap, threshold, balance } as
+  // text from the file. A blank or missing term uses the page deal. A row with
+  // its own rate is paid that flat rate, not the page's tiers. A row with its
+  // own tiers is paid those tiers, not the page's rate or tiers. A row with
+  // both is refused. balance is the partner's held balance from earlier
+  // periods. Blank means none.
+  // Returns { deal, balance, balanceFromFile, fromFile, errors }. fromFile
+  // names the terms that came from the file. balanceFromFile says whether the
+  // balance did. deal is null when errors is not empty.
   function rowDeal(page, terms) {
     var fromFile = [];
     var errors = [];
     var deal = page;
     var balance = 0;
+    var balanceFromFile = false;
     if (terms) {
       var held = readTerm(terms.balance, ROW_BALANCE);
       if (held.error) errors.push(held.error);
-      else if (!held.blank) balance = held.value;
+      else if (!held.blank) {
+        balance = held.value;
+        balanceFromFile = true;
+      }
+      var hasRate = false;
       ROW_TERMS.forEach(function (term) {
         var read = readTerm(terms[term.name], term);
         if (read.blank) return;
+        if (term.name === "rate") hasRate = true;
         if (read.error) {
           errors.push(read.error);
           return;
@@ -406,11 +490,22 @@
         if (term.name === "rate") deal.model = "flat";
         fromFile.push(term.name);
       });
+      var tiers = parseTiers(terms.tiers);
+      if (tiers.error) errors.push(tiers.error);
+      if (!tiers.blank && hasRate) {
+        errors.push("the row has both a share rate and tiers. Use one or the other");
+      } else if (tiers.tiers) {
+        if (deal === page) deal = Object.assign({}, page);
+        deal.model = "tiered";
+        deal.tiers = tiers.tiers;
+        deal.tierMode = tiers.tierMode;
+        fromFile.push("tiers");
+      }
     }
     if (errors.length === 0 && deal.cap !== null && deal.cap < deal.guarantee) {
       errors.push("the cap is lower than the minimum guarantee");
     }
-    return { deal: errors.length ? null : deal, balance: balance, fromFile: fromFile, errors: errors };
+    return { deal: errors.length ? null : deal, balance: balance, balanceFromFile: balanceFromFile, fromFile: fromFile, errors: errors };
   }
 
   // Works out payouts for many partners.
@@ -460,6 +555,8 @@
     compare: compare,
     sensitivity: sensitivity,
     rowDeal: rowDeal,
+    parseTiers: parseTiers,
+    formatTiers: formatTiers,
     batch: batch,
     parseAmount: parseAmount,
     MAX_MONEY: MAX_MONEY,

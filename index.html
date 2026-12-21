@@ -213,8 +213,11 @@
           <h3 class="spaced">Terms per partner, if the file has them</h3>
           <p class="help">
             Each of these is optional. A blank cell uses the deal above. A partner with its own
-            share rate is paid that flat rate, not the tiers above. Tiers cannot be set in the
-            file. The proposed deal, when you compare, is applied to every partner as it is.
+            share rate is paid that flat rate. A partner with its own tiers is paid those tiers.
+            Write tiers in one cell, like 20% to 10000; 30% to 50000; 40% above. Add (whole) at
+            the end if the reached tier's rate applies to all revenue. A row with both a rate
+            and tiers is skipped. The proposed deal, when you compare, is applied to every
+            partner as it is.
             The held balance is what each partner is owed from earlier months. It is added to
             this month's payout after the guarantee and the cap.
           </p>
@@ -222,6 +225,10 @@
             <div class="field">
               <label for="col-rate">Share rate column (%)</label>
               <select id="col-rate"></select>
+            </div>
+            <div class="field">
+              <label for="col-tiers">Tiers column</label>
+              <select id="col-tiers"></select>
             </div>
             <div class="field">
               <label for="col-deductions">Deductions column (%)</label>

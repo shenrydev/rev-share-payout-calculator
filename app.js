@@ -11,6 +11,7 @@
   // The optional columns that give one partner its own terms.
   var TERM_COLUMNS = [
     { name: "rate", id: "col-rate", label: "share rate", patterns: [/^(rev(enue)?\s*)?(share|commission)(\s*rate)?\s*(%|\(%\)|percent|pct)?$/i, /share\s*rate|rev(enue)?\s*share|commission/i] },
+    { name: "tiers", id: "col-tiers", label: "tiers", patterns: [/^(share\s*|rate\s*|payout\s*)?tiers$/i] },
     { name: "deductions", id: "col-deductions", label: "deductions", patterns: [/deductions?\s*(%|\(%\)|percent|pct|rate)/i, /^(deductions?|fees?)$/i] },
     { name: "guarantee", id: "col-guarantee", label: "guarantee", patterns: [/guarantee/i] },
     { name: "cap", id: "col-cap", label: "cap", patterns: [/\bcap\b/i, /^max(imum)?(\s*payout)?$/i] },
@@ -818,9 +819,17 @@
     return result.balance > 0 ? text + ", with the held balance" : text;
   }
 
+  // Tiers as short text, in the order a partner file writes them.
+  function tiersText(deal) {
+    var parts = deal.tiers.map(function (tier) {
+      return percent(tier.rate) + (tier.upTo === null ? " above" : " to " + money(tier.upTo));
+    });
+    return "Tiers " + parts.join("; ") + " (" + deal.tierMode + ")";
+  }
+
   // The terms one partner got, as short text.
   function termsText(deal) {
-    var parts = [deal.model === "flat" ? percent(deal.rate) + " share" : "Tiers"];
+    var parts = [deal.model === "flat" ? percent(deal.rate) + " share" : tiersText(deal)];
     if (deal.deductions > 0) parts.push(percent(deal.deductions) + " deductions");
     if (deal.guarantee > 0) parts.push(money(deal.guarantee) + " guarantee");
     if (deal.cap !== null) parts.push(money(deal.cap) + " cap");
@@ -977,7 +986,7 @@
     if (!state.batch) return;
     var proposed = state.batch.proposed;
     var header = ["Partner", "Gross revenue", "Deductions", "Net revenue", "Payout", "Held balance in", "Paid now", "Held", "Balance to carry forward", "Effective rate %", "Status"];
-    header.push("Share type", "Share rate %", "Deductions %", "Minimum guarantee", "Cap", "Payout threshold", "Terms from the file");
+    header.push("Share type", "Share rate %", "Tiers", "Deductions %", "Minimum guarantee", "Cap", "Payout threshold", "Terms from the file");
     if (proposed) header.push("Proposed payout", "Change");
     var rows = [header];
     state.batch.current.rows.forEach(function (item, index) {
@@ -997,6 +1006,7 @@
         status(result),
         deal.model === "flat" ? "Flat" : "Tiers",
         deal.model === "flat" ? percentCell(deal.rate) : "",
+        deal.model === "flat" ? "" : RevShare.formatTiers(deal.tiers, deal.tierMode),
         percentCell(deal.deductions),
         deal.guarantee,
         deal.cap === null ? "" : deal.cap,

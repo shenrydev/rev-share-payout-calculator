@@ -4,6 +4,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { parse } = require("../csv.js");
 const { batch, parseAmount } = require("../payout.js");
+require("../sample.js");
+const sample = globalThis.RevShareSample.text;
 
 const pageDeal = {
   model: "flat",
@@ -84,4 +86,23 @@ test("a file with no tiers column and one row per partner still gives the same p
     { index: 12, partner: "Pikes Ridge Outdoors", reason: "the revenue is not a usable amount" },
     { index: 14, partner: "Juniper Lane Finds", reason: "the share rate is over 100%" },
   ]);
+});
+
+test("the sample file still pays every partner it had before the same amount", () => {
+  const old = batch(pageDeal, rowsOf(before));
+  const now = batch(pageDeal, rowsOf(sample));
+  for (const row of old.rows) {
+    const same = now.rows.find((item) => item.partner === row.partner);
+    assert.deepEqual(same.result, row.result, row.partner);
+  }
+  for (const problem of old.problems) assert.deepEqual(now.problems.find((item) => item.partner === problem.partner), problem);
+});
+
+test("the sample file has a partner paid by its own tiers", () => {
+  const now = batch(pageDeal, rowsOf(sample));
+  const row = now.rows.find((item) => item.partner === "Sable Creek Studio");
+  assert.deepEqual(row.fromFile, ["tiers"]);
+  assert.equal(cents(row.result.net), 55670);
+  assert.deepEqual(row.result.bands.map((band) => cents(band.share)), [2000, 12000, 2268]);
+  assert.equal(cents(row.result.payout), 16268);
 });

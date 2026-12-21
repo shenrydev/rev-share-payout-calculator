@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validateDeal, settle, calculate, compare, sensitivity, batch, rowDeal, parseAmount } = require("../payout.js");
+const { validateDeal, settle, calculate, compare, sensitivity, batch, rowDeal, parseTiers, formatTiers, parseAmount } = require("../payout.js");
+const csv = require("../csv.js");
 
 const flat = (over) => Object.assign({ model: "flat", rate: 30, deductions: 0, guarantee: 0, cap: null, threshold: 0 }, over);
 const tiered = (over) =>
@@ -368,4 +369,119 @@ test("a rate written as a fraction is skipped with a reason, not paid as under 1
   assert.match(out.problems[0].reason, /could be a fraction/);
   assert.equal(out.rows[0].result.payout, 3.5);
   assert.equal(out.rows[1].result.payout, 350);
+});
+
+test("tiers written as text in a cell are read, marginal unless the cell says whole", () => {
+  const three = [
+    { upTo: 10000, rate: 20 },
+    { upTo: 50000, rate: 30 },
+    { upTo: null, rate: 40 },
+  ];
+  assert.deepEqual(parseTiers("20% to 10000; 30% to 50000; 40% above"), { tiers: three, tierMode: "marginal" });
+  assert.deepEqual(parseTiers(' 20 to $10,000 ;30% TO 50000;40% Above  (Whole) '), { tiers: three, tierMode: "whole" });
+  assert.deepEqual(parseTiers("20% to 10000; 30% to 50000; 40% above (marginal)"), { tiers: three, tierMode: "marginal" });
+  assert.deepEqual(parseTiers("30% above"), { tiers: [{ upTo: null, rate: 30 }], tierMode: "marginal" });
+  assert.deepEqual(parseTiers("0.5% to 100; 0% above"), { tiers: [{ upTo: 100, rate: 0.5 }, { upTo: null, rate: 0 }], tierMode: "marginal" });
+  assert.deepEqual(parseTiers(""), { blank: true });
+  assert.deepEqual(parseTiers("   "), { blank: true });
+  assert.deepEqual(parseTiers(undefined), { blank: true });
+});
+
+test("a bad tiers cell is refused and the reason names the part that is wrong", () => {
+  const reason = (text) => parseTiers(text).error;
+  assert.equal(reason("20% to 10000; 30% to 5000; 40% above"), "the amount in tier 2 of the tiers is not higher than the tier before it");
+  assert.equal(reason("20% to 0; 40% above"), "the amount in tier 1 of the tiers is not higher than zero");
+  assert.equal(reason("20% to 10000; 130% above"), "the rate in tier 2 of the tiers is over 100%");
+  assert.equal(reason("-5% to 10000; 30% above"), "the rate in tier 1 of the tiers is negative");
+  assert.equal(reason("twenty to 10000; 30% above"), "the rate in tier 1 of the tiers is not a number");
+  assert.equal(reason("20% to lots; 30% above"), "the amount in tier 1 of the tiers is not a number");
+  assert.equal(reason("20% to 99999999999999; 30% above"), "the amount in tier 1 of the tiers is too large");
+  assert.equal(reason("20% to 10000;; 30% above"), "tier 2 of the tiers is blank");
+  assert.equal(reason("20% to 10000; 30% above;"), "tier 3 of the tiers is blank");
+  assert.match(reason("20% to 10000; 30% to 50000"), /^tier 2 of the tiers, the last one, is not written as a rate and the word above/);
+  assert.match(reason("20% to 10000; 30% above 10000"), /^tier 2 of the tiers, the last one, is not written as a rate and the word above/);
+  assert.match(reason("20% 10000; 30% above"), /^tier 1 of the tiers is not written as a rate, the word to, and an amount/);
+  assert.match(reason("20% above; 30% above"), /^tier 1 of the tiers is not written as a rate, the word to, and an amount/);
+  assert.match(reason("gold"), /^tier 1 of the tiers, the last one/);
+  assert.match(reason("20% to 10000; 30% above (sliding)"), /^tier 2 of the tiers, the last one/);
+  // 0.2 could mean 20% or 0.2%, the same rule as a flat rate.
+  assert.match(reason("0.2 to 10000; 0.3 above"), /^the rate in tier 1 of the tiers is 0\.2, which could be a fraction/);
+  assert.match(reason("20% to 10000; 0.3 above"), /^the rate in tier 2 of the tiers is 0\.3, which could be a fraction/);
+  const nine = "1% to 1; 2% to 2; 3% to 3; 4% to 4; 5% to 5; 6% to 6; 7% to 7; 8% to 8; 9% above";
+  assert.equal(reason(nine), "the tiers list more than 8 tiers");
+  assert.equal(parseTiers(nine.replace("8% to 8; 9%", "8%")).tiers.length, 8);
+  assert.equal(reason("1% to 1; ".repeat(100) + "2% above"), "the tiers text is too long");
+});
+
+test("every tiers cell that is read makes a deal the page would accept", () => {
+  for (const text of ["30% above", "20% to 10000; 30% to 50000; 40% above (whole)", "0% to 0.01; 100% above", "1% to 1; 2% to 2; 3% to 3; 4% to 4; 5% to 5; 6% to 6; 7% to 7; 8% above"]) {
+    const read = parseTiers(text);
+    assert.equal(validateDeal(tiered({ tiers: read.tiers, tierMode: read.tierMode })).ok, true, text);
+  }
+});
+
+test("a row with its own tiers is paid those tiers, not the page's rate or tiers", () => {
+  const own = rowDeal(flat({ deductions: 5, threshold: 50 }), { tiers: "20% to 10000; 30% to 50000; 40% above" });
+  assert.deepEqual(own.errors, []);
+  assert.deepEqual(own.fromFile, ["tiers"]);
+  assert.equal(own.deal.model, "tiered");
+  assert.equal(own.deal.tierMode, "marginal");
+  // The terms the row left blank still come from the page.
+  assert.equal(own.deal.deductions, 5);
+  assert.equal(own.deal.threshold, 50);
+  near(calculate(own.deal, 40000).payout, 10400);
+
+  const whole = rowDeal(tiered({ tiers: [{ upTo: null, rate: 10 }] }), { tiers: "20% to 10000; 30% to 50000; 40% above (whole)", cap: "20000" });
+  assert.deepEqual(whole.fromFile, ["cap", "tiers"]);
+  assert.equal(whole.deal.tierMode, "whole");
+  near(calculate(whole.deal, 38000).payout, 11400);
+  near(calculate(whole.deal, 80000).payout, 20000);
+});
+
+test("a row with both a rate and tiers is skipped, and so is a row with bad tiers", () => {
+  const both = rowDeal(flat(), { rate: "35%", tiers: "20% to 10000; 40% above" });
+  assert.equal(both.deal, null);
+  assert.deepEqual(both.errors, ["the row has both a share rate and tiers. Use one or the other"]);
+  // A rate that cannot be read still counts as a rate that was given.
+  assert.deepEqual(rowDeal(flat(), { rate: "abc", tiers: "20% to 10000; 40% above" }).errors, [
+    "the share rate is not a number",
+    "the row has both a share rate and tiers. Use one or the other",
+  ]);
+  const out = batch(flat(), [
+    { partner: "A", gross: 20000, terms: { tiers: "20% to 10000; 40% above" } },
+    { partner: "B", gross: 20000, terms: { tiers: "20% to 10000; 40%" } },
+    { partner: "C", gross: 20000, terms: { rate: "25", tiers: "20% to 10000; 40% above" } },
+    { partner: "D", gross: 20000, terms: { rate: "25", tiers: "" } },
+  ]);
+  assert.deepEqual(out.rows.map((row) => row.partner), ["A", "D"]);
+  assert.deepEqual(out.rows.map((row) => row.result.payout), [6000, 5000]);
+  assert.deepEqual(out.rows.map((row) => row.fromFile), [["tiers"], ["rate"]]);
+  assert.deepEqual(out.problems.map((problem) => problem.index), [1, 2]);
+  assert.match(out.problems[0].reason, /^tier 2 of the tiers, the last one/);
+  assert.equal(out.problems[1].reason, "the row has both a share rate and tiers. Use one or the other");
+});
+
+test("tiers written to the download read back as the same tiers and the same payout", () => {
+  const deals = [
+    tiered(),
+    tiered({ tierMode: "whole" }),
+    tiered({ tiers: [{ upTo: null, rate: 12.5 }] }),
+    tiered({ tiers: [{ upTo: 2500.75, rate: 0.5 }, { upTo: 1e12, rate: 33.333 }, { upTo: null, rate: 100 }] }),
+    tiered({ tiers: [{ upTo: 0.0000001, rate: 0.0000001 }, { upTo: null, rate: 0 }] }),
+  ];
+  for (const deal of deals) {
+    const text = formatTiers(deal.tiers, deal.tierMode);
+    assert.doesNotMatch(text, /e[+-]?\d/i);
+    // Through the CSV writer and reader, as a real download and upload would go.
+    const file = csv.parse(csv.serialize([["Partner", "Tiers"], ["A", text]]));
+    assert.equal(file.rows[0][1], text);
+    const back = rowDeal(flat(), { tiers: file.rows[0][1] });
+    assert.deepEqual(back.errors, []);
+    assert.deepEqual(back.deal.tiers, deal.tiers);
+    assert.equal(back.deal.tierMode, deal.tierMode);
+    for (const gross of [0, 9999, 10000, 10001, 60000]) assert.equal(calculate(back.deal, gross).payout, calculate(deal, gross).payout);
+    // Writing it again gives the same text.
+    assert.equal(formatTiers(back.deal.tiers, back.deal.tierMode), text);
+  }
+  assert.equal(formatTiers(tiered().tiers, "marginal"), "20% to 10000; 30% to 50000; 40% above (marginal)");
 });

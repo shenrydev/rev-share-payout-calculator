@@ -79,6 +79,51 @@ test("the export keeps hostile partner names and terms as text", () => {
   for (const line of lines.slice(0, 4)) assert.match(line, /^"?'/);
 });
 
+test("hostile tiers text is never used, repeated, or written to the export", () => {
+  const { serialize } = require("../csv.js");
+  const { batch, parseTiers, formatTiers } = require("../payout.js");
+  const deal = { model: "flat", rate: 30, deductions: 0, guarantee: 0, cap: null, threshold: 0 };
+  const hostile = [
+    '=HYPERLINK("x")',
+    "+1+1",
+    "@SUM(A1)",
+    "<script>alert(1)</script>",
+    "<img src=x onerror=alert(1)> to 100; 5% above",
+    "20% to =1+1; 5% above",
+    "20% to 100; =cmd|x above",
+    "20% to 100; 5% above (<b>whole</b>)",
+    "__proto__ to constructor; 5% above",
+    "20% to 100; 5% above\n=1+1",
+  ];
+  const result = batch(
+    deal,
+    hostile.map((cell) => ({ partner: cell, gross: 100, terms: { tiers: cell } })),
+  );
+  assert.equal(result.rows.length, 0);
+  assert.equal(result.problems.length, hostile.length);
+  for (const problem of result.problems) {
+    assert.doesNotMatch(problem.reason, /[=+@<>()|_]|script|HYPERLINK|SUM|img|onerror|proto|cmd/);
+  }
+  // The export writes tiers from the numbers that were read, never from the
+  // cell, so the text is always digits, a few fixed words, and punctuation.
+  const safe = /^(\d+(\.\d+)?% (to \d+(\.\d+)?; |above))+ \((marginal|whole)\)$/;
+  for (const text of ["20% to $10,000; 30% above", "0.5% to 1; 2% to 3.5; 100% above (WHOLE)", "5% above"]) {
+    const read = parseTiers(text);
+    const written = formatTiers(read.tiers, read.tierMode);
+    assert.match(written, safe);
+    assert.equal(serialize([[written]]), written);
+  }
+});
+
+test("a long or deeply repeated tiers cell is refused quickly", () => {
+  const { parseTiers } = require("../payout.js");
+  const started = Date.now();
+  for (const cell of ["1% to 1; ".repeat(200000), " ".repeat(300) + "to" + " ".repeat(300), "5% " + "to ".repeat(120) + "above", ";".repeat(399), "a to ".repeat(79) + "b"]) {
+    assert.ok(parseTiers(cell).error);
+  }
+  assert.ok(Date.now() - started < 1000);
+});
+
 test("the chart is built node by node, with no inline styles or handlers", () => {
   for (const name of scripts) {
     const text = read(name);
