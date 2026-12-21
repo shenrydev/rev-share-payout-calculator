@@ -356,3 +356,16 @@ test("a guarantee or cap that never changes inside the range gets no mark", () =
   assert.deepEqual(kinds(sensitivity(flat({ guarantee: 50000 }), 10000)), ["entered"]);
   assert.deepEqual(kinds(sensitivity(flat({ cap: 50000 }), 10000)), ["entered"]);
 });
+
+test("a rate written as a fraction is skipped with a reason, not paid as under 1%", () => {
+  const page = { model: "flat", rate: 30, deductions: 0, guarantee: 0, cap: null, threshold: 0 };
+  const out = batch(page, [
+    { partner: "A", gross: 1000, terms: { rate: "0.35" } },
+    { partner: "B", gross: 1000, terms: { rate: "0.35%" } },
+    { partner: "C", gross: 1000, terms: { rate: "35" } },
+  ]);
+  assert.equal(out.skipped, 1);
+  assert.match(out.problems[0].reason, /could be a fraction/);
+  assert.equal(out.rows[0].result.payout, 3.5);
+  assert.equal(out.rows[1].result.payout, 350);
+});

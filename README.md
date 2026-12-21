@@ -128,6 +128,7 @@ The file can carry any of these optional columns. The page guesses them from the
 | Held balance column ($) | What this partner is owed from earlier months | `$18.50` |
 
 - A blank cell uses the deal on the page for that term.
+- Write rates as percents: `35` or `35%`. A rate between 0 and 1 with no percent sign, such as `0.35`, could be a fraction, so that row is skipped and listed with the reason. Write `0.35%` if you mean under 1%.
 - Tiers stay on the page. A partner with its own share rate is paid that flat rate, not the page's tiers.
 - A blank held balance means none.
 - The results table and the download show the terms each partner got and which of them came from the file.

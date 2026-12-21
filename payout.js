@@ -362,9 +362,14 @@
   function readTerm(cell, term) {
     var text = cell === null || cell === undefined ? "" : String(cell).trim();
     if (text === "") return { blank: true };
+    var hasSign = /%$/.test(text);
     var value = parseAmount(term.percent ? text.replace(/\s*%$/, "") : text);
     if (isNaN(value)) return { error: "the " + term.label + " is not a number" };
     if (value < 0) return { error: "the " + term.label + " is negative" };
+    // 0.35 could mean 35% or 0.35%. Paying the wrong one is costly, so ask.
+    if (term.percent && !hasSign && value > 0 && value < 1) {
+      return { error: "the " + term.label + " is " + text + ", which could be a fraction. Write 35 for 35%, or " + text + "% if you mean under 1%" };
+    }
     if (term.percent && value > 100) return { error: "the " + term.label + " is over 100%" };
     if (value > MAX_MONEY) return { error: "the " + term.label + " is too large" };
     return { value: value };

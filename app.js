@@ -963,6 +963,11 @@
     byId("more").textContent = "Show " + Math.min(PAGE, left) + " more partners (" + count.format(left) + " left)";
   }
 
+  // A rate under 1% is written with its sign, so the file reads back the same way.
+  function percentCell(value) {
+    return value > 0 && value < 1 ? value + "%" : value;
+  }
+
   function cents2(value) {
     return Math.round(value * 100) / 100;
   }
@@ -991,8 +996,8 @@
         cents2(result.effectiveRate),
         status(result),
         deal.model === "flat" ? "Flat" : "Tiers",
-        deal.model === "flat" ? deal.rate : "",
-        deal.deductions,
+        deal.model === "flat" ? percentCell(deal.rate) : "",
+        percentCell(deal.deductions),
         deal.guarantee,
         deal.cap === null ? "" : deal.cap,
         deal.threshold,
