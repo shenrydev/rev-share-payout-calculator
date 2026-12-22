@@ -23,12 +23,15 @@ Everything runs in your browser. Your deal terms and partner revenue are never u
 - **Reads each partner's own terms:** the CSV can carry a share rate or tiers, deductions, guarantee, cap, threshold, and held balance per partner. Blank cells use the deal on the page.
 - **Reads tiers per partner:** one cell such as `20% to 10000; 30% to 50000; 40% above` gives that partner its own tiers.
 - **Adds up rows for the same partner:** for files with one row per product or per invoice. The guarantee, cap, threshold, and held balance then apply once per partner.
+- **Compares two periods:** load last period's file next to this one. See each partner's change in gross revenue and payout, as an amount and a percent, plus new partners and partners that dropped out.
+- **Converts a currency per partner:** the CSV can carry a three-letter currency code per row. You type the rate for each code. No rate is looked up or built in.
+- **Handles refunds and clawbacks:** revenue below zero and an adjustment column lower a payout. A payout that ends below zero is not paid and is carried forward as a negative balance.
 - **Reports bad rows:** a row with a value it cannot use is skipped and listed with its row number and the reason. So is a partner whose rows carry different terms.
-- **Exports the payout sheet:** download a CSV with payout, amount paid now, amount held, the balance to carry forward, the terms used, and status for every partner.
+- **Exports the payout sheet:** download a CSV with payout, amount paid now, amount held, the balance to carry forward, the terms used, and status for every partner. One more download holds the comparison with last period.
 - **Makes a statement per partner:** a plain view of how one partner's payout was worked out, to print or save as a PDF from the print dialog. One more download holds every partner's statement.
 - **Copies a summary:** one click gives you plain text for an email or a deal note.
 
-Press **Try it with sample data** on the page to see the partner list work on made-up partners first. The sample has partners with their own terms, one with its own tiers, one split over two rows, and two rows that are skipped. [What the sample shows](#what-the-sample-shows) has the numbers.
+Press **Try it with sample data** on the page to see the partner list work on made-up partners first. The sample has partners with their own terms, one with its own tiers, one split over two rows, two paid in other currencies, one with a clawback, and two rows that are skipped. **Try it with a sample last period** then loads a made-up payouts file to compare with. [What the sample shows](#what-the-sample-shows) has the numbers.
 
 ## Use it
 
@@ -54,7 +57,7 @@ Then open `http://localhost:8000`.
 
 ## How the math works
 
-The payout is worked out in six steps, in this order.
+The payout is worked out in these steps, in this order.
 
 | Step | What happens | Example |
 |---|---|---|
@@ -64,6 +67,10 @@ The payout is worked out in six steps, in this order.
 | 4. Cap | If the payout is over the cap, the partner gets the cap. | Share $11,400, cap $10,000, payout $10,000 |
 | 5. Held balance | Any balance held from earlier months is added to the payout. | Payout $28.50, held balance $30, total $58.50 |
 | 6. Threshold | A total under the threshold is held, not paid. A total at or over it is paid in full. | Total $58.50, threshold $50, paid |
+
+A partner file can add refunds, an adjustment, and a negative balance to these steps. [Refunds, clawbacks, and negative balances](#refunds-clawbacks-and-negative-balances) says where each one goes.
+
+No amount is rounded between steps. Every step works on the full number, and an amount is rounded once, when the page shows it or writes it to a file.
 
 **You keep** is net revenue minus the payout. It can be negative when a guarantee is larger than the net revenue the partner brought in. The page says so when that happens.
 
@@ -114,7 +121,7 @@ When you compare two deals, the calculator searches for the lowest gross revenue
 
 The CSV needs a partner name column and a revenue column. The page guesses both and you can change them. Comma, semicolon, tab, and pipe separated files all work, up to 20 MB and 50,000 rows.
 
-- Amounts such as `$84,200.00` and `84200` are both read.
+- Amounts such as `$84,200.00` and `84200` are both read. An amount below zero, written `-400` or `(400.00)`, is a refund.
 - Each row is its own payout unless you choose to add up rows for the same partner. See [Several rows for one partner](#several-rows-for-one-partner).
 - If you turn on the comparison, each partner also gets the proposed payout and the change. The proposed deal is applied to every partner as it is on the page.
 
@@ -130,14 +137,14 @@ The file can carry any of these optional columns. The page guesses them from the
 | Minimum guarantee column ($) | The least this partner is paid | `$10,000` |
 | Cap column ($) | The most this partner is paid | `25000` |
 | Payout threshold column ($) | Totals under this are held | `$1,000` |
-| Held balance column ($) | What this partner is owed from earlier months | `$18.50` |
+| Held balance column ($) | What this partner is owed from earlier months. Below zero for a negative balance. | `$18.50` or `-200` |
 
 - A blank cell uses the deal on the page for that term.
 - Write rates as percents: `35` or `35%`. A rate between 0 and 1 with no percent sign, such as `0.35`, could be a fraction, so that row is skipped and listed with the reason. Write `0.35%` if you mean under 1%.
 - A partner with its own share rate is paid that flat rate, not the page's tiers.
 - A partner with its own tiers is paid those tiers, not the page's rate or tiers.
 - A row with both a share rate and tiers is skipped and listed. The page does not pick one.
-- A blank held balance means none.
+- A blank held balance means none. A balance below zero is a negative balance left by a clawback. See [Refunds, clawbacks, and negative balances](#refunds-clawbacks-and-negative-balances).
 - The tiers column is picked for you only when its header is `Tiers`, `Share tiers`, `Rate tiers`, or `Payout tiers`. Pick it yourself for any other header.
 - The results table and the download show the terms each partner got and which of them came from the file.
 
@@ -180,9 +187,88 @@ How adding up works:
 
 Example from the sample file: Fennel Yard Guides has two rows, $90 and $110. On their own they pay $25.65 and $31.35. Both are under the $50 threshold, so both are held. Added up, $200 pays $57, which is over the threshold and is paid.
 
+#### A currency per partner
+
+**Currency column** is optional. Each cell holds a three-letter code such as `EUR`, in any letter case.
+
+- A blank cell means the reporting currency. So does a cell with the code in **Reporting currency code**, which starts as `USD`.
+- Under the column pickers, the page lists one field for every other code it finds in the file. Type what one unit of that currency is worth in the reporting currency. For example, if 1 EUR is worth 1.10 in your reporting currency, type `1.1`.
+- No rate is fetched, built in, or filled in for you. The fields start empty.
+- A row whose currency has no rate is skipped and listed with the reason, such as "no rate was entered for EUR". It is never paid on a guess. So is a row whose currency cell is not a three-letter code.
+- Revenue and the adjustment are converted, row by row, before anything is added up. One partner can have rows in different currencies.
+- Terms and balances in the file are always in the reporting currency: the guarantee, the cap, the threshold, tier amounts, and the held balance. They are not converted.
+- When rows are added up and one row of a partner has no rate, the whole partner is skipped.
+- The results table gets a **Revenue as it came in** column. The statement shows the amount in its own currency, the rate, and the converted amount.
+- The page shows reporting amounts with a dollar sign whatever the reporting code is.
+- A converted amount is not rounded when it is converted. It is rounded once, when it is shown or written.
+
+Example from the sample file, with a made-up rate of 1.1 typed for EUR: Wren Hollow Journal has EUR 5,200.00 of gross revenue. That is $5,720.00. The page's 5% deductions leave $5,434.00, and the 30% share pays $1,630.20.
+
+#### Refunds, clawbacks, and negative balances
+
+A partner file can lower a payout in two ways.
+
+- **A refund** is a revenue amount below zero, written `-400`, `-$400.00`, or `(400.00)`. It is revenue that came back.
+- **An adjustment** is an amount in the optional **Adjustment column**. It is added to the payout. Write a clawback as a negative amount. A positive amount adds to the payout. A blank cell means none.
+
+These are the rules, in the order they apply.
+
+| Rule | What happens | Example, with a 30% share and 5% deductions |
+|---|---|---|
+| 1. Refunds lower revenue | Refunds are part of gross revenue. Deductions and the share are worked out on what is left. With tiers, a refund comes off the top tier first. | $1,000 of revenue and a $400 refund is $600 of gross revenue and a $171 share |
+| 2. Revenue below zero | When refunds are larger than revenue, the share is negative, at the flat rate or at the first tier's rate. | A $200 refund alone is a share of -$57 |
+| 3. The guarantee does not cover a clawback | The guarantee looks at the share on revenue before refunds. What refunds took off the share still comes off after the guarantee. So does a negative adjustment. | Guarantee $1,000: the share before refunds is $285, so the guarantee adds $715. The refund took $114 off the share. The payout is $886, not $1,000 |
+| 4. The adjustment | It is added after the guarantee and before the cap. | Share $182.40, guarantee $500, adjustment -$700: the payout is -$200 |
+| 5. The cap comes last | The cap applies after refunds and adjustments, and it only ever lowers a payout. A clawback comes off the uncapped amount first. | Share $28,500, cap $25,000, adjustment -$2,000: $26,500 is still over the cap, so the payout is $25,000 |
+| 6. Below zero is not paid | The payout and the balance brought in are added. A total below zero is not paid and not held. It is carried forward as a negative balance. The threshold plays no part. | Payout -$200, no balance: nothing is paid and -$200 is carried forward |
+| 7. A negative balance comes off first | A balance below zero in the held balance column comes off this period's payout before the threshold is checked. | Payout $300, balance -$200, threshold $50: $100 is paid |
+| 8. The guarantee and the cap never see the balance | They apply to this period's payout only, as they do for a held balance. A guarantee does not wipe out a negative balance and a cap does not grow to make room for one. | Guarantee $1,000, balance -$200: $800 is paid |
+
+More on these rules:
+
+- When no guarantee is in play, a refund is simply less revenue.
+- When each row is its own payout, a refund row is its own payout too. Its share is negative and it is carried forward as a negative balance. Choose **Add up rows for the same partner** to set a refund against that partner's revenue.
+- A total within half a cent of zero counts as zero. Nothing is paid or carried, so a payout that clears a negative balance exactly closes it.
+- **You keep** is net revenue minus the payout. A negative payout adds to it.
+- The effective rate is shown as 0% when gross revenue is not above zero.
+- The note under the totals says how much refunds and clawbacks took off, and how many partners end below zero. The table gets a **Clawbacks and adjustments** column.
+- In the download, **Balance to carry forward** is negative for these partners. Next period the page reads it back from that column, the same way it reads a held balance.
+- The statement shows each step on its own line: revenue before refunds, refunds, the share, what the guarantee added, the adjustment, and what the cap took off. Those lines add up to the payout.
+- The form at the top of the page, for one deal, does not take refunds or a negative balance. They are read from a partner file.
+- These rules are one reasonable reading. Contracts differ on how a clawback meets a guarantee or a cap, so check yours.
+
+Example from the sample file: Bramble Quay Deals has $640 of gross revenue, a $500 guarantee, and a -$700 adjustment. The share is $182.40. The guarantee adds $317.60 to make $500. The adjustment takes $700 off. The payout is -$200, so nothing is paid and -$200 is carried forward.
+
+#### Compare with last period
+
+Under the partner table, **Compare with last period** takes a second CSV. It can be either of these.
+
+- **The payouts file this page made last period.** The page picks its Partner, Gross revenue, and Payout columns and uses the amounts as they are.
+- **Last period's partner file.** Set **Last period, payout column** to **Work it out with the deal on the page**. The page then works out last period's payouts with the deal on the page, the same choice for rows of the same partner, and the rates you typed. Its terms, currency, and adjustment columns are picked by their headers, and the note names the ones it used.
+
+What you get:
+
+| Column | What it holds |
+|---|---|
+| Status | In both, New, or Dropped out |
+| Gross revenue, last period and this period | Blank on the side a partner is missing from |
+| Gross revenue change | The amount, and the percent of last period's amount |
+| Payout, last period and this period | This period's payout before any balance, the same amount as the Payout column of the payouts file |
+| Payout change | The amount, and the percent of last period's amount |
+
+- Partners are matched by name, ignoring letter case and spaces at either end. Rows of the same partner are added up on each side first.
+- A new partner's change is its whole amount. A dropped partner's change is minus last period's amount.
+- A percent is given only when last period's amount is above zero. From zero, or from a negative payout, there is no percent.
+- Rows with no partner name cannot be matched. They are left out and counted in the note.
+- Rows skipped this period are not in the comparison, so a skipped partner can show as dropped out.
+- The page shows the first 100 partners and a total. **Download comparison as CSV** saves `period-comparison.csv` with every partner, a Total row, and these columns: Partner, Status, Gross revenue last period, Gross revenue this period, Gross revenue change, Gross revenue change %, Payout last period, Payout this period, Payout change, Payout change %.
+- A payouts file holds amounts in the reporting currency. Nothing in it is converted again.
+
+Example from the two sample files, with the example rates typed: Brightwell Reviews went from $41,850.00 to $48,300.00 of gross revenue, up $6,450.00 (15.41%). Its payout went from $11,927.25 to $13,765.50, up $1,838.25 (15.41%).
+
 #### Rows that are skipped
 
-A row is skipped, not guessed at, when its revenue or one of its terms cannot be used: not a number, negative, a rate over 100%, a cap lower than the guarantee, a tiers cell that breaks a rule, or both a share rate and tiers. The page lists each skipped row with its row number in the file and the reason. Skipped rows are not in the totals or the downloads.
+A row is skipped, not guessed at, when its revenue or one of its terms cannot be used: not a number, a negative term, a rate over 100%, a cap lower than the guarantee, a tiers cell that breaks a rule, both a share rate and tiers, a currency with no rate, or an adjustment that is not a number. Revenue below zero is a refund, not a bad row. The page lists each skipped row with its row number in the file and the reason. Skipped rows are not in the totals or the downloads.
 
 When rows are added up, a partner is skipped whole. The list gives the partner's first row number and how many more rows it has.
 
@@ -192,44 +278,68 @@ Each row of the partner table has a **Statement** button. It opens a plain state
 
 | Line | When it is there |
 |---|---|
+| Revenue in each currency | Only when some revenue came in another currency. The amount in that currency, the rate, and the converted amount. |
+| Gross revenue before refunds, refunds | Only when there are refunds |
 | Gross revenue, deductions, net revenue | Always. Says how many rows were added up, if more than one. |
 | Share | One line for a flat rate. One line per tier, plus a total, for tiers. |
-| Minimum guarantee or cap | Only when it changed the payout. The amount is the change. |
-| Payout for this period | Always |
-| Held balance brought in, paid now, balance carried forward | Always |
+| Minimum guarantee | Only when it raised the payout. The amount is what it added. |
+| Adjustment | Only when there is one. Says what it was in its own currency, if not the reporting one. |
+| Cap | Only when it lowered the payout. The amount is the change. |
+| Payout for this period | Always. Negative when clawbacks are larger than the earnings. |
+| Balance brought in, paid now, balance carried forward | Always. A negative balance is named as one. |
 | Terms used | Each term, its value, and whether it came from the file or the page |
 
 - **Print** opens the browser's print dialog. Only the statement prints, dark on white, with no buttons. Choose "Save as PDF" there if you want a file.
 - **Back to all partners**, or the Escape key, returns to the table at the row you came from.
 - The statement has no logo, no addresses, and no payment details. It says it is an estimate worked out from the terms entered, not an invoice.
 - Amounts are shown the way the rest of the page shows them: to the cent under $1,000, to the dollar above.
+- A partner paid from another currency, or with a clawback, has those steps on the statement too.
 - **Download statements as CSV** saves `partner-statements.csv` with the statements of every partner in the table: one line of the file per line of the statement, with the columns Partner, Section, Line, Detail, and Amount. Amounts there are to the cent.
 
 #### The download
 
-`partner-payouts.csv` has one row per partner with these columns: Partner, Gross revenue, Deductions, Net revenue, Payout, Held balance in, Paid now, Held, Balance to carry forward, Effective rate %, Status, Share type, Share rate %, Tiers, Deductions %, Minimum guarantee, Cap, Payout threshold, Terms from the file. When rows are added up it also has Rows added up. With the comparison on it also has Proposed payout and Change.
+`partner-payouts.csv` has one row per partner with these columns: Partner, Gross revenue, Deductions, Net revenue, Payout, Held balance in, Paid now, Held, Balance to carry forward, Effective rate %, Status, Share type, Share rate %, Tiers, Deductions %, Minimum guarantee, Cap, Payout threshold, Terms from the file. When rows are added up it also has Rows added up. With the comparison on it also has Proposed payout and Change. Six columns always come last: Refunds, Clawback from refunds, Adjustment applied, Original currency, Original gross revenue, and Rate used.
+
+- Every amount is in the reporting currency except **Original gross revenue**, which is what the file gave in **Original currency**. A partner with rows in more than one currency says `Mixed` there.
+- **Gross revenue** is after refunds. **Refunds** is the part that was refunds. **Clawback from refunds** is what they took off the share.
+- **Balance to carry forward** is above zero for a held balance and below zero for a negative balance.
 
 Tiers are written in the form the page reads, such as `20% to 10000; 30% to 50000; 40% above (marginal)`, so the file reads back the same way.
 
-To build next month's file, keep **Balance to carry forward** next to each partner and put in the new revenue. The page picks that column as the held balance. If you upload the download as it is, the page also reads its terms columns as each partner's own terms. Set those pickers to **Not in the file** if you want the deal on the page to apply.
+To build next month's file, keep **Balance to carry forward** next to each partner and put in the new revenue. The page picks that column as the held balance. If you upload the download as it is, the page also reads its terms columns as each partner's own terms. Set those pickers to **Not in the file** if you want the deal on the page to apply. The page does not pick the download's Adjustment applied or Original currency columns, so last period's clawback is not taken twice and nothing is converted twice.
 
 #### What the sample shows
 
-These are example numbers. They come from running the page on the made-up sample file with the deal the page opens with: a 30% flat share, 5% deductions, and a $50 threshold. A test checks them.
+These are example numbers. They come from running the page on the made-up sample file with the deal the page opens with: a 30% flat share, 5% deductions, and a $50 threshold. Two partners in the sample are in other currencies, so the numbers below have two made-up rates typed in: `1.1` for EUR and `1.25` for GBP. They are for the example only. A test checks every number here.
 
 | | Each row is its own payout | Rows added up |
 |---|---|---|
-| Rows in the file | 18 | 18 |
-| Payouts worked out | 16 | 15 partners |
+| Rows in the file | 21 | 21 |
+| Payouts worked out | 19 | 18 partners |
 | Rows skipped | 2 | 2 |
-| Gross revenue | $327,106.50 | $327,106.50 |
-| Total payout | $97,472.34 | $97,472.34 |
-| Paid now | $96,501.89 | $96,558.89 |
+| Gross revenue | $337,216.50 | $337,216.50 |
+| Total payout | $99,971.29 | $99,971.29 |
+| Paid now | $99,200.84 | $99,257.84 |
 | Balance to carry forward | $1,000.95, for 4 payouts | $943.95, for 2 partners |
+| Negative balance carried forward | -$200.00, for 1 partner | -$200.00, for 1 partner |
 
-- The page shows large amounts to the dollar, so it reads $327,107 and $97,472.
-- Added up, the 18 rows make 17 partners. Two are skipped, one for revenue that is not a number and one for a share rate over 100%.
+- The page shows large amounts to the dollar, so it reads $337,217 and $99,971.
+- Added up, the 21 rows make 20 partners. Two are skipped, one for revenue that is not a number and one for a share rate over 100%.
 - The $57 difference in what is paid now is Fennel Yard Guides, held as two rows and paid as one.
+- The total payout counts the -$200 payout of Bramble Quay Deals. Nothing is paid to that partner.
+- Before any rate is typed, the two partners in other currencies are skipped as well: 4 rows skipped, 17 payouts, $327,746.50 of gross revenue, a total payout of $97,272.34, and $96,501.89 paid now.
+- Wren Hollow Journal: EUR 5,200.00 at 1.1 is $5,720.00 and pays $1,630.20. Dapple Court Reviews: GBP 3,000.00 at 1.25 is $3,750.00 and pays $1,068.75.
+
+Compared with the sample last period, each row its own payout:
+
+| | Last period | This period | Change |
+|---|---|---|---|
+| Gross revenue | $321,760.50 | $337,216.50 | +$15,456.00 (4.80%) |
+| Total payout | $95,742.29 | $99,971.29 | +$4,229.00 (4.42%) |
+
+- 14 partners are in both periods, 4 are new, and 1 dropped out.
+- Copperline Creators is at its $10,000 guarantee: its gross revenue fell 19.43% and its payout fell $602.00 (5.68%).
+- Osprey Lane Digest dropped out. It had $2,750.00 of gross revenue and a $783.75 payout last period.
 
 ## What it does not do
 
@@ -241,9 +351,15 @@ These are example numbers. They come from running the page on the made-up sample
 - **Keep statement files small.** The statements download has 15 or more lines per partner. For tens of thousands of partners it is a large file and takes a moment to build.
 - **Remove a cap or guarantee for one partner.** A blank cell means "use the page". If the page has a cap, a file cannot say "no cap" for one partner.
 - **Proposed tiers per partner.** The proposed deal in the comparison is applied to every partner as it is on the page.
-- **Remember balances for you.** Nothing is saved. You bring each partner's held balance in, by typing it or in a CSV column, and take the new balance out in the download.
-- **Negative balances.** It does not model clawbacks or amounts a partner owes you.
-- **Currencies other than US dollars.** The math works for any currency. The page shows a dollar sign.
+- **Remember balances for you.** Nothing is saved. You bring each partner's balance in, held or negative, by typing it or in a CSV column, and take the new balance out in the download.
+- **Find exchange rates.** You type every rate. The page cannot look one up, and it does not know what date a rate is for.
+- **Convert terms or balances.** Only revenue and adjustments are converted. Guarantees, caps, thresholds, tier amounts, and balances in the file are read as reporting currency amounts.
+- **Show another currency sign.** Reporting amounts carry a dollar sign whatever the reporting currency code is.
+- **Collect a negative balance.** A negative balance is carried forward and comes off later payouts. The page does not bill a partner or say how to recover the amount.
+- **Tie a refund to the sale it reverses.** A refund lowers this period's revenue. The page does not know which earlier period the sale was in or what rate it was paid at.
+- **Refunds or a negative balance in the one-deal form.** The form at the top takes revenue and a held balance of zero or more. Refunds, adjustments, and negative balances are read from a partner file.
+- **Compare more than two periods.** The comparison is this period against one other file.
+- **Match renamed partners across periods.** A partner whose name changed shows as one that dropped out and one that is new.
 - **Tax, withholding, or accounting treatment.** This is a planning tool. Check it against your contract before you pay anyone.
 
 ## Security
@@ -263,13 +379,13 @@ node --test
 | File | What it is |
 |---|---|
 | `index.html` | The page |
-| `payout.js` | The revenue share math: tiers, guarantee, cap, threshold, held balances, terms and tiers per partner, adding up rows, statement lines, comparison, break-even, and the chart series |
+| `payout.js` | The revenue share math: tiers, guarantee, cap, threshold, held and negative balances, refunds and clawbacks, currency conversion, terms and tiers per partner, adding up rows, statement lines, the comparison of two deals and of two periods, break-even, and the chart series |
 | `csv.js` | Reads and writes CSV, with no dependencies |
 | `app.js` | Connects the page to the math |
-| `sample.js` | Made-up partners for the sample button |
+| `sample.js` | Made-up partners for the sample buttons: this period's partner file and last period's payouts file |
 | `guard.js` | Keeps the page hidden if another site tries to embed it |
 | `style.css` | Styles, light and dark |
-| `test/` | Tests for the math, the CSV reader, the sample file's numbers, and the security promises |
+| `test/` | Tests for the math, the clawback rules, currency conversion, the period comparison, the CSV reader, the sample files' numbers, and the security promises |
 
 ## Want payouts that run themselves?
 
