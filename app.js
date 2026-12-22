@@ -20,10 +20,20 @@
   // The optional column with each partner's held balance. It is not a term.
   var BALANCE_COLUMN = { name: "balance", id: "col-balance", patterns: [/carry/i, /balance/i] };
   var FILE_COLUMNS = TERM_COLUMNS.concat([BALANCE_COLUMN]);
+  // The optional columns for an adjustment and a currency. Each is picked for
+  // you only when the header is plainly that, so a payouts file from this page
+  // does not have its own columns read back as new adjustments.
+  var ADJUST_COLUMN = { id: "col-adjustment", patterns: [/^(adjustments?|clawbacks?)$/i] };
+  var CURRENCY_COLUMN = { id: "col-currency", patterns: [/^currency(\s*code)?$/i] };
+  var PARTNER_PATTERNS = [/^(partner|publisher|affiliate|creator)(\s*name)?$/i, /partner|publisher|affiliate|creator/i, /name|account/i];
+  var REVENUE_PATTERNS = [/^(gross\s*)?revenue$/i, /gross/i, /revenue|sales|gmv/i, /amount|total/i];
+  // Rate fields are made for this many currency codes at most.
+  var MAX_CODES = 30;
 
   var whole = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
   var cents = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
   var count = new Intl.NumberFormat("en-US");
+  var plain = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   var compact = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 });
   var SVG = "http://www.w3.org/2000/svg";
 
@@ -55,6 +65,20 @@
 
   function signedMoney(value) {
     return (value > 0 ? "+" : "") + money(value);
+  }
+
+  // An amount in a currency other than the reporting one, such as EUR 5,200.00.
+  function codeMoney(code, value) {
+    return code + " " + plain.format(value);
+  }
+
+  // What one unit of a currency is worth, as short text for a statement.
+  function rateText(code, rate) {
+    return "1 " + code + " = " + rate;
+  }
+
+  function signedPercent(value) {
+    return (value > 0 ? "+" : "") + percent(value);
   }
 
   function percent(value) {
@@ -279,6 +303,10 @@
     series: null,
     chartWidth: 0,
     file: null,
+    previous: null,
+    periods: null,
+    rateText: {},
+    rateKey: null,
     batch: null,
     shown: PAGE,
     opener: null,
@@ -751,42 +779,51 @@
     return -1;
   }
 
-  function loadText(text, fileName) {
+  // Reads CSV text into a file the page can use, or shows what is wrong.
+  function readText(text, fileName, errorNode, statusNode) {
     var parsed = Csv.parse(text, { maxRows: MAX_ROWS });
     if (!parsed.ok) {
-      showError(byId("file-error"), parsed.message);
-      byId("file-status").textContent = "";
+      showError(errorNode, parsed.message);
+      statusNode.textContent = "";
+      return null;
+    }
+    showError(errorNode, "");
+    statusNode.textContent = fileName + ": " + count.format(parsed.rows.length) + " rows.";
+    return { name: fileName, headers: parsed.headers, rows: parsed.rows, truncated: parsed.truncated };
+  }
+
+  // Fills a column picker. firstLabel, when given, is a first choice that
+  // stands for no column.
+  function fillSelect(id, headers, value, firstLabel) {
+    var node = byId(id);
+    node.textContent = "";
+    if (firstLabel) {
+      var none = make("option", "", firstLabel);
+      none.value = "-1";
+      node.appendChild(none);
+    }
+    headers.forEach(function (header, index) {
+      var option = make("option", "", header);
+      option.value = String(index);
+      node.appendChild(option);
+    });
+    node.value = String(value);
+  }
+
+  function loadText(text, fileName) {
+    var file = readText(text, fileName, byId("file-error"), byId("file-status"));
+    if (!file) {
       byId("batch").hidden = true;
       state.file = null;
       return;
     }
-    showError(byId("file-error"), "");
-    state.file = { name: fileName, headers: parsed.headers, rows: parsed.rows, truncated: parsed.truncated };
-    byId("file-status").textContent = fileName + ": " + count.format(parsed.rows.length) + " rows.";
-
-    var partnerGuess = guess(parsed.headers, [/^(partner|publisher|affiliate|creator)(\s*name)?$/i, /partner|publisher|affiliate|creator/i, /name|account/i]);
-    var revenueGuess = guess(parsed.headers, [/^(gross\s*)?revenue$/i, /gross/i, /revenue|sales|gmv/i, /amount|total/i]);
-    var picks = [
-      ["col-partner", partnerGuess === -1 ? 0 : partnerGuess, false],
-      ["col-revenue", revenueGuess === -1 ? parsed.headers.length - 1 : revenueGuess, false],
-    ];
-    FILE_COLUMNS.forEach(function (column) {
-      picks.push([column.id, guess(parsed.headers, column.patterns), true]);
-    });
-    picks.forEach(function (item) {
-      var node = byId(item[0]);
-      node.textContent = "";
-      if (item[2]) {
-        var none = make("option", "", "Not in the file");
-        none.value = "-1";
-        node.appendChild(none);
-      }
-      parsed.headers.forEach(function (header, index) {
-        var option = make("option", "", header);
-        option.value = String(index);
-        node.appendChild(option);
-      });
-      node.value = String(item[1]);
+    state.file = file;
+    var partnerGuess = guess(file.headers, PARTNER_PATTERNS);
+    var revenueGuess = guess(file.headers, REVENUE_PATTERNS);
+    fillSelect("col-partner", file.headers, partnerGuess === -1 ? 0 : partnerGuess);
+    fillSelect("col-revenue", file.headers, revenueGuess === -1 ? file.headers.length - 1 : revenueGuess);
+    FILE_COLUMNS.concat([ADJUST_COLUMN, CURRENCY_COLUMN]).forEach(function (column) {
+      fillSelect(column.id, file.headers, guess(file.headers, column.patterns), "Not in the file");
     });
     byId("row-mode").value = "each";
     state.shown = PAGE;
@@ -794,31 +831,162 @@
     renderBatch();
   }
 
-  function loadFile(file) {
+  // Last period's file, for the comparison. Its partner, revenue, and payout
+  // columns can be changed. Its other columns are picked by their headers.
+  function loadPrevious(text, fileName) {
+    var file = readText(text, fileName, byId("previous-error"), byId("previous-status"));
+    if (!file) return;
+    var partnerGuess = guess(file.headers, PARTNER_PATTERNS);
+    var revenueGuess = guess(file.headers, REVENUE_PATTERNS);
+    fillSelect("prev-partner", file.headers, partnerGuess === -1 ? 0 : partnerGuess);
+    fillSelect("prev-revenue", file.headers, revenueGuess === -1 ? file.headers.length - 1 : revenueGuess);
+    fillSelect("prev-payout", file.headers, guess(file.headers, [/^payout$/i]), "Work it out with the deal on the page");
+    file.adjust = guess(file.headers, ADJUST_COLUMN.patterns);
+    file.currency = guess(file.headers, CURRENCY_COLUMN.patterns);
+    file.terms = FILE_COLUMNS.map(function (column) {
+      return { name: column.name, index: guess(file.headers, column.patterns) };
+    }).filter(function (column) {
+      return column.index !== -1;
+    });
+    state.previous = file;
+    renderBatch();
+  }
+
+  function clearPrevious() {
+    state.previous = null;
+    showError(byId("previous-error"), "");
+    byId("previous-status").textContent = "";
+    renderBatch();
+    byId("previous-sample").focus();
+  }
+
+  // Reads a chosen file as text and hands it to load. Both file pickers come
+  // through here, so both get the same size limit.
+  function loadFile(file, load, errorNode, statusNode) {
     if (!file) return;
     if (file.size > MAX_BYTES) {
-      showError(byId("file-error"), "That file is over 20 MB. Export fewer columns or split it, then try again.");
+      showError(errorNode, "That file is over 20 MB. Export fewer columns or split it, then try again.");
       return;
     }
-    byId("file-status").textContent = "Reading " + file.name + "...";
+    statusNode.textContent = "Reading " + file.name + "...";
     var reader = new FileReader();
     reader.onload = function () {
-      loadText(String(reader.result), file.name);
+      load(String(reader.result), file.name);
     };
     reader.onerror = function () {
-      showError(byId("file-error"), "That file could not be read.");
-      byId("file-status").textContent = "";
+      showError(errorNode, "That file could not be read.");
+      statusNode.textContent = "";
     };
     reader.readAsText(file);
   }
 
+  // The rows of a file as the math wants them. columns holds the index of
+  // each column, -1 for one that is not in the file.
+  function fileRows(file, columns) {
+    return file.rows.map(function (row) {
+      var item = { partner: row[columns.partner], gross: RevShare.parseAmount(row[columns.revenue]) };
+      if (columns.adjust !== -1) {
+        var cell = String(row[columns.adjust]).trim();
+        item.adjust = cell === "" ? 0 : RevShare.parseAmount(cell);
+      }
+      if (columns.currency !== -1) item.currency = row[columns.currency];
+      if (columns.terms.length > 0) {
+        item.terms = {};
+        columns.terms.forEach(function (column) {
+          item.terms[column.name] = row[column.index];
+        });
+      }
+      return item;
+    });
+  }
+
+  // The reporting currency code as typed, or "" when it is not usable.
+  function reportingCode() {
+    var read = RevShare.readCurrency(byId("reporting").value);
+    showError(byId("reporting-error"), read.error ? "Enter a three-letter code, or leave this blank if every currency needs a rate." : "");
+    byId("reporting").setAttribute("aria-invalid", read.error ? "true" : "false");
+    return read.code || "";
+  }
+
+  // Shows one rate field per currency code and returns the usable rates as
+  // { code: rate }. The fields are rebuilt only when the codes change, so
+  // typing keeps focus. A rate comes from what is typed here and nowhere else.
+  function readRates(codes) {
+    var shown = codes.slice(0, MAX_CODES);
+    var box = byId("rate-rows");
+    var key = shown.join(",");
+    if (key !== state.rateKey) {
+      state.rateKey = key;
+      box.textContent = "";
+      shown.forEach(function (code) {
+        var wrap = make("div", "field");
+        var label = make("label", "", "What 1 " + code + " is worth in the reporting currency");
+        label.htmlFor = "rate-" + code;
+        var input = make("input");
+        input.id = "rate-" + code;
+        input.type = "text";
+        input.inputMode = "decimal";
+        input.autocomplete = "off";
+        input.value = state.rateText[code] || "";
+        input.addEventListener("input", function () {
+          state.rateText[code] = input.value;
+          state.shown = PAGE;
+          renderBatch();
+        });
+        var error = make("p", "error");
+        error.id = "rate-" + code + "-error";
+        error.setAttribute("role", "alert");
+        error.hidden = true;
+        wrap.appendChild(label);
+        wrap.appendChild(input);
+        wrap.appendChild(error);
+        box.appendChild(wrap);
+      });
+    }
+    var rates = {};
+    var missing = 0;
+    shown.forEach(function (code) {
+      var text = (state.rateText[code] || "").trim();
+      var rate = RevShare.parseAmount(text);
+      var message = "";
+      if (text === "") missing++;
+      else if (isNaN(rate) || rate <= 0) message = "Enter a rate above zero, such as 1.08.";
+      else if (rate > RevShare.MAX_RATE) message = "That rate is too large.";
+      else rates[code] = rate;
+      showError(byId("rate-" + code + "-error"), message);
+      byId("rate-" + code).setAttribute("aria-invalid", message ? "true" : "false");
+    });
+    var notes = [];
+    if (codes.length === 0) notes.push("No row needs a rate.");
+    if (missing === 1) notes.push("1 currency has no rate yet. Rows in it are skipped until you type one.");
+    if (missing > 1) notes.push(count.format(missing) + " currencies have no rate yet. Rows in them are skipped until you type one.");
+    if (codes.length > MAX_CODES) notes.push("The file has " + count.format(codes.length) + " currency codes. Only the first " + MAX_CODES + " get a rate field.");
+    byId("rates-note").textContent = notes.join(" ");
+    byId("rates-note").hidden = notes.length === 0;
+    return rates;
+  }
+
   function status(result) {
+    if (result.carry < 0) return "Not paid, negative balance carried";
     if (result.carry > 0) return "Held, under threshold";
     if (result.payable === 0) return "Nothing to pay";
     var text = "Pay";
     if (result.adjustment === "guarantee") text = "Pay, at the guarantee";
     if (result.adjustment === "cap") text = "Pay, at the cap";
-    return result.balance > 0 ? text + ", with the held balance" : text;
+    if (result.balance > 0) text += ", with the held balance";
+    if (result.balance < 0) text += ", less the negative balance";
+    if (result.clawback < 0 || result.adjust < 0) text += ", after a clawback";
+    return text;
+  }
+
+  // What a partner's revenue was in the currency it came in, as short text.
+  function originalText(item) {
+    var foreign = item.currencies.filter(function (entry) {
+      return entry.code !== "";
+    });
+    if (foreign.length === 0) return "";
+    if (item.currencies.length > 1) return "Mixed";
+    return codeMoney(foreign[0].code, foreign[0].gross);
   }
 
   // Tiers as short text, in the order a partner file writes them.
@@ -860,35 +1028,53 @@
     byId("batch").classList.toggle("stale", stale);
     byId("export").disabled = stale;
     byId("export-statements").disabled = stale;
+    byId("export-periods").disabled = stale;
     if (stale) return;
 
-    var partnerColumn = Number(byId("col-partner").value);
-    var revenueColumn = Number(byId("col-revenue").value);
     var fileColumns = FILE_COLUMNS.map(function (column) {
       return { name: column.name, index: Number(byId(column.id).value) };
     }).filter(function (column) {
       return column.index !== -1;
     });
+    var columns = {
+      partner: Number(byId("col-partner").value),
+      revenue: Number(byId("col-revenue").value),
+      adjust: Number(byId(ADJUST_COLUMN.id).value),
+      currency: Number(byId(CURRENCY_COLUMN.id).value),
+      terms: fileColumns,
+    };
     var ownBalance = Number(byId(BALANCE_COLUMN.id).value) !== -1;
     var ownTerms = fileColumns.length > (ownBalance ? 1 : 0);
-    var rows = file.rows.map(function (row) {
-      var item = { partner: row[partnerColumn], gross: RevShare.parseAmount(row[revenueColumn]) };
-      if (fileColumns.length > 0) {
-        item.terms = {};
-        fileColumns.forEach(function (column) {
-          item.terms[column.name] = row[column.index];
-        });
-      }
-      return item;
-    });
+    var ownCurrency = columns.currency !== -1;
+    var rows = fileRows(file, columns);
     var combine = byId("row-mode").value === "combine";
-    var batch = RevShare.batch(state.current, rows, { combine: combine });
+
+    // Last period's file, when its payouts are worked out here, goes through
+    // the same math with the same rates.
+    var previous = state.previous;
+    var previousRows = null;
+    if (previous && Number(byId("prev-payout").value) === -1) {
+      previousRows = fileRows(previous, {
+        partner: Number(byId("prev-partner").value),
+        revenue: Number(byId("prev-revenue").value),
+        adjust: previous.adjust,
+        currency: previous.currency,
+        terms: previous.terms,
+      });
+    }
+    var hasCurrency = ownCurrency || Boolean(previousRows && previous.currency !== -1);
+    byId("rates").hidden = !hasCurrency;
+    var reporting = hasCurrency ? reportingCode() : "";
+    var rates = readRates(hasCurrency ? RevShare.currencyCodes(previousRows ? rows.concat(previousRows) : rows, reporting) : []);
+    var options = { combine: combine, rates: rates, reporting: reporting };
+
+    var batch = RevShare.batch(state.current, rows, options);
     // The proposed deal is applied to every partner as it is on the page.
     var proposed = null;
     if (state.proposed) {
       proposed = { rows: [], payout: 0 };
       batch.rows.forEach(function (item) {
-        var next = RevShare.calculate(state.proposed, item.result.gross);
+        var next = RevShare.calculate(state.proposed, item.result.gross, 0, { refunds: item.result.refunds, adjust: item.result.adjust });
         proposed.rows.push(next);
         proposed.payout += next.payout;
       });
@@ -918,8 +1104,23 @@
     if (totals.balance > 0) {
       notes.push(money(totals.balance) + " of held balance came in from earlier months.");
     }
+    if (totals.owedIn < 0) {
+      notes.push(money(totals.owedIn) + " of negative balance came in from earlier months.");
+    }
     if (totals.heldPartners > 0) {
       notes.push(money(totals.carry) + " is carried forward for " + plural(totals.heldPartners, "partner") + " under the payout threshold, so " + money(totals.payable) + " is paid now.");
+    }
+    if (totals.clawbackPartners > 0) {
+      notes.push("Refunds and clawbacks took " + money(-totals.clawbacks) + " off the payout of " + plural(totals.clawbackPartners, "partner") + ".");
+    }
+    if (totals.owedPartners > 0) {
+      notes.push(plural(totals.owedPartners, "partner") + (totals.owedPartners === 1 ? " ends" : " end") + " below zero. Nothing is paid there, and " + money(totals.owed) + " is carried forward as a negative balance.");
+    }
+    if (ownCurrency) {
+      var convertedCount = batch.rows.filter(function (item) {
+        return originalText(item) !== "";
+      }).length;
+      if (convertedCount > 0) notes.push(plural(convertedCount, "payout") + (convertedCount === 1 ? " has" : " have") + " revenue converted from another currency.");
     }
     if (proposed) {
       notes.push("Under the proposed deal the total payout is " + money(proposed.payout) + " (" + signedMoney(proposed.payout - totals.payout) + ").");
@@ -947,8 +1148,12 @@
     var head = byId("batch-head");
     head.textContent = "";
     var titles = ["Partner", "Gross revenue", "Payout", "Effective rate", "Status"];
+    var showClawbacks = columns.adjust !== -1 || totals.clawbackPartners > 0;
+    var showBalance = ownBalance || totals.owedPartners > 0;
+    if (ownCurrency) titles.splice(1, 0, "Revenue as it came in");
     if (combine) titles.splice(1, 0, "Rows added up");
-    if (ownBalance) titles.push("Held balance in", "Paid now", "Carry forward");
+    if (showClawbacks) titles.push("Clawbacks and adjustments");
+    if (showBalance) titles.push("Held balance in", "Paid now", "Carry forward");
     if (ownTerms) titles.push("Terms", "Terms from the file");
     if (proposed) titles.push("Proposed payout", "Change");
     titles.push("Statement");
@@ -962,11 +1167,13 @@
       var row = make("tr");
       row.appendChild(make("td", "", item.partner));
       if (combine) row.appendChild(make("td", "", count.format(item.count)));
+      if (ownCurrency) row.appendChild(make("td", "", originalText(item)));
       row.appendChild(make("td", "", money(item.result.gross)));
       row.appendChild(make("td", "", money(item.result.payout)));
       row.appendChild(make("td", "", percent(item.result.effectiveRate)));
       row.appendChild(make("td", "", status(item.result)));
-      if (ownBalance) {
+      if (showClawbacks) row.appendChild(make("td", "", money(item.result.clawback + item.result.adjust)));
+      if (showBalance) {
         row.appendChild(make("td", "", money(item.result.balance)));
         row.appendChild(make("td", "", money(item.result.payable)));
         row.appendChild(make("td", "", money(item.result.carry)));
@@ -995,6 +1202,165 @@
     var left = batch.rows.length - state.shown;
     byId("more").hidden = left <= 0;
     byId("more").textContent = "Show " + Math.min(PAGE, left) + " more partners (" + count.format(left) + " left)";
+
+    renderPeriods(batch, previousRows, options);
+  }
+
+  var PERIOD_STATUS = { both: "In both", new: "New", dropped: "Dropped out" };
+
+  // A change as an amount and, when there is one, a percent.
+  function changeText(amount, percentValue) {
+    return signedMoney(amount) + (percentValue === null ? "" : " (" + signedPercent(percentValue) + ")");
+  }
+
+  // The comparison with last period. previousRows is last period's file as
+  // rows to work out, or null when its payout column is used as it is.
+  function renderPeriods(batch, previousRows, options) {
+    var previous = state.previous;
+    state.periods = null;
+    byId("previous").hidden = !previous;
+    byId("previous-clear").hidden = !previous;
+    if (!previous) return;
+
+    var entries = [];
+    var skipped = 0;
+    var notes = [];
+    if (previousRows) {
+      var worked = RevShare.batch(state.current, previousRows, options);
+      entries = worked.rows.map(function (item) {
+        return { partner: item.partner, gross: item.result.gross, payout: item.result.payout };
+      });
+      skipped = worked.skippedRows;
+      notes.push("Last period's payouts are worked out with the deal on the page, the same choice for rows of the same partner, and the rates above.");
+      var used = FILE_COLUMNS.filter(function (column) {
+        return previous.terms.some(function (term) {
+          return term.name === column.name;
+        });
+      }).map(function (column) {
+        return previous.headers[
+          previous.terms.filter(function (term) {
+            return term.name === column.name;
+          })[0].index
+        ];
+      });
+      if (previous.adjust !== -1) used.push(previous.headers[previous.adjust]);
+      if (previous.currency !== -1) used.push(previous.headers[previous.currency]);
+      if (used.length > 0) notes.push("These columns of that file are read as well, picked by their headers: " + used.join(", ") + ".");
+    } else {
+      var partnerColumn = Number(byId("prev-partner").value);
+      var revenueColumn = Number(byId("prev-revenue").value);
+      var payoutColumn = Number(byId("prev-payout").value);
+      previous.rows.forEach(function (row) {
+        var gross = RevShare.parseAmount(row[revenueColumn]);
+        var payout = RevShare.parseAmount(row[payoutColumn]);
+        if (isNaN(gross) || isNaN(payout)) skipped++;
+        else entries.push({ partner: row[partnerColumn], gross: gross, payout: payout });
+      });
+      notes.push("Last period's revenue and payout are read from the file as they are, in the reporting currency.");
+    }
+    var current = batch.rows.map(function (item) {
+      return { partner: item.partner, gross: item.result.gross, payout: item.result.payout };
+    });
+    var periods = RevShare.comparePeriods(current, entries);
+    state.periods = periods;
+
+    if (skipped > 0) notes.push(plural(skipped, "row") + " of last period's file could not be used and " + (skipped === 1 ? "is" : "are") + " left out.");
+    if (batch.skipped > 0) notes.push("Rows skipped this period are left out too, so a partner skipped above can show as dropped out.");
+    var unnamed = periods.unnamed.current + periods.unnamed.previous;
+    if (unnamed > 0) notes.push(plural(unnamed, "row") + " with no partner name cannot be matched and " + (unnamed === 1 ? "is" : "are") + " left out.");
+    if (previous.truncated) notes.push("Only the first " + count.format(MAX_ROWS) + " rows of last period's file were read.");
+    notes.push("A percent is shown only when last period's amount is above zero.");
+    byId("previous-note").textContent = notes.join(" ");
+
+    byId("period-both").textContent = count.format(periods.counts.both);
+    byId("period-new").textContent = count.format(periods.counts.added);
+    byId("period-dropped").textContent = count.format(periods.counts.dropped);
+    byId("period-gross").textContent = changeText(periods.totals.grossChange, periods.totals.grossPercent);
+    byId("period-payout").textContent = changeText(periods.totals.payoutChange, periods.totals.payoutPercent);
+
+    var body = byId("period-rows");
+    body.textContent = "";
+    function amount(value) {
+      return value === null ? "" : money(value);
+    }
+    periods.rows.slice(0, PAGE).forEach(function (item) {
+      var row = make("tr");
+      row.appendChild(make("td", "", item.partner));
+      row.appendChild(make("td", "", PERIOD_STATUS[item.status]));
+      row.appendChild(make("td", "", amount(item.previousGross)));
+      row.appendChild(make("td", "", amount(item.gross)));
+      row.appendChild(make("td", "", changeText(item.grossChange, item.grossPercent)));
+      row.appendChild(make("td", "", amount(item.previousPayout)));
+      row.appendChild(make("td", "", amount(item.payout)));
+      row.appendChild(make("td", "", changeText(item.payoutChange, item.payoutPercent)));
+      body.appendChild(row);
+    });
+    if (periods.rows.length > 0) {
+      var total = make("tr", "total");
+      var totals = periods.totals;
+      total.appendChild(make("td", "", "Total"));
+      total.appendChild(make("td", "", ""));
+      total.appendChild(make("td", "", money(totals.previousGross)));
+      total.appendChild(make("td", "", money(totals.gross)));
+      total.appendChild(make("td", "", changeText(totals.grossChange, totals.grossPercent)));
+      total.appendChild(make("td", "", money(totals.previousPayout)));
+      total.appendChild(make("td", "", money(totals.payout)));
+      total.appendChild(make("td", "", changeText(totals.payoutChange, totals.payoutPercent)));
+      body.appendChild(total);
+    }
+    var left = periods.rows.length - PAGE;
+    byId("period-more").hidden = left <= 0;
+    byId("period-more").textContent = "The table shows the first " + PAGE + " partners. The download has all " + count.format(periods.rows.length) + ".";
+  }
+
+  // The comparison with last period, one row per partner and a total.
+  function exportPeriods() {
+    if (!state.periods) return;
+    function cell(value) {
+      return value === null ? "" : cents2(value);
+    }
+    var rows = [
+      [
+        "Partner",
+        "Status",
+        "Gross revenue last period",
+        "Gross revenue this period",
+        "Gross revenue change",
+        "Gross revenue change %",
+        "Payout last period",
+        "Payout this period",
+        "Payout change",
+        "Payout change %",
+      ],
+    ];
+    state.periods.rows.forEach(function (item) {
+      rows.push([
+        item.partner,
+        PERIOD_STATUS[item.status],
+        cell(item.previousGross),
+        cell(item.gross),
+        cell(item.grossChange),
+        cell(item.grossPercent),
+        cell(item.previousPayout),
+        cell(item.payout),
+        cell(item.payoutChange),
+        cell(item.payoutPercent),
+      ]);
+    });
+    var totals = state.periods.totals;
+    rows.push([
+      "Total",
+      "",
+      cell(totals.previousGross),
+      cell(totals.gross),
+      cell(totals.grossChange),
+      cell(totals.grossPercent),
+      cell(totals.previousPayout),
+      cell(totals.payout),
+      cell(totals.payoutChange),
+      cell(totals.payoutPercent),
+    ]);
+    saveCsv(rows, "period-comparison.csv");
   }
 
   // A rate under 1% is written with its sign, so the file reads back the same way.
@@ -1002,8 +1368,10 @@
     return value > 0 && value < 1 ? value + "%" : value;
   }
 
+  // Rounds to the cent, the one place an amount is rounded on its way to a
+  // file. A negative amount rounds the way the same positive amount does.
   function cents2(value) {
-    return Math.round(value * 100) / 100;
+    return value < 0 ? -(Math.round(-value * 100) / 100) : Math.round(value * 100) / 100;
   }
 
   // The payout sheet, one row per partner.
@@ -1015,6 +1383,8 @@
     var combined = state.batch.current.combined !== null;
     if (combined) header.push("Rows added up");
     if (proposed) header.push("Proposed payout", "Change");
+    // Newer columns go last, so the ones before them stay where they were.
+    header.push("Refunds", "Clawback from refunds", "Adjustment applied", "Original currency", "Original gross revenue", "Rate used");
     var rows = [header];
     state.batch.current.rows.forEach(function (item, index) {
       var result = item.result;
@@ -1045,6 +1415,16 @@
         var next = proposed.rows[index];
         line.push(cents2(next.payout), cents2(next.payout - result.payout));
       }
+      var original = originalText(item);
+      var single = original !== "" && original !== "Mixed" ? item.currencies[0] : null;
+      line.push(
+        cents2(result.refunds),
+        cents2(result.clawback),
+        cents2(result.adjust),
+        single ? single.code : original,
+        single ? cents2(single.gross) : "",
+        single ? single.rate : "",
+      );
       rows.push(line);
     });
     saveCsv(rows, "partner-payouts.csv");
@@ -1069,9 +1449,18 @@
     var lines = parts.lines.map(function (line) {
       var label = "";
       var detail = "";
-      if (line.kind === "gross") {
+      if (line.kind === "original") {
+        label = line.code ? "Revenue in " + line.code : "Revenue in the reporting currency";
+        detail = line.code ? codeMoney(line.code, line.original) + " at " + rateText(line.code, line.rate) : "Not converted";
+      } else if (line.kind === "sales") {
+        label = "Gross revenue before refunds";
+      } else if (line.kind === "refunds") {
+        label = "Refunds";
+        detail = "Revenue below zero in the file";
+      } else if (line.kind === "gross") {
         label = "Gross revenue";
         if (line.count > 1) detail = "Added up from " + plural(line.count, "row");
+        else if (item.result.refunds !== 0) detail = "After refunds";
       } else if (line.kind === "deductions") {
         label = "Deductions";
         detail = percent(line.rate) + " of gross revenue";
@@ -1090,20 +1479,33 @@
       } else if (line.kind === "guarantee") {
         label = "Minimum guarantee";
         detail = "Raises the payout from " + money(line.before) + " to " + money(line.after);
+        if (line.clawback < 0) {
+          detail = "Raises the share on revenue before refunds from " + money(line.before) + " to " + money(line.after) + ". The " + money(-line.clawback) + " that refunds took off the share still comes off";
+        }
+      } else if (line.kind === "adjust") {
+        label = "Adjustment";
+        detail = line.amount < 0 ? "A clawback, taken off after the minimum guarantee" : "Added after the minimum guarantee and before the cap";
+        line.parts.forEach(function (part) {
+          detail += ". " + codeMoney(part.code, part.original) + " at " + rateText(part.code, part.rate);
+        });
       } else if (line.kind === "cap") {
         label = "Cap";
         detail = "Lowers the payout from " + money(line.before) + " to " + money(line.after);
       } else if (line.kind === "payout") {
         label = "Payout for this period";
       } else if (line.kind === "balance") {
-        label = "Held balance brought in";
+        label = line.amount < 0 ? "Negative balance brought in" : "Held balance brought in";
         if (line.amount > 0) detail = "Owed from earlier periods";
+        if (line.amount < 0) detail = "Left by a clawback in an earlier period";
       } else if (line.kind === "payable") {
         label = "Paid now";
-        if (line.isHeld) detail = money(line.total) + " is under the " + money(line.threshold) + " payout threshold, so it is held";
+        if (line.isOwed) detail = "The total of " + money(line.total) + " is below zero, so nothing is paid";
+        else if (line.isHeld) detail = money(line.total) + " is under the " + money(line.threshold) + " payout threshold, so it is held";
         else if (item.result.balance > 0) detail = "The payout plus the held balance";
+        else if (item.result.balance < 0) detail = "The payout less the negative balance";
       } else if (line.kind === "carry") {
         label = "Balance carried forward";
+        if (line.amount < 0) detail = "A negative balance. It comes off later payouts";
       }
       return { label: label, detail: detail, amount: line.amount };
     });
@@ -1111,6 +1513,7 @@
       var value;
       if (term.name === "tiers") value = tiersText(term).replace(/^Tiers /, "");
       else if (term.name === "rate" || term.name === "deductions") value = percent(term.value);
+      else if (term.value !== null && term.value < 0) value = "Negative balance of " + money(-term.value);
       else value = term.value === null || term.value === 0 ? "None" : money(term.value);
       var source = term.fromFile ? "From the file" : "From the page";
       if (term.name === "balance" && !term.fromFile) source = "Not in the file";
@@ -1206,8 +1609,7 @@
     state.batch.current.rows.forEach(function (item) {
       var text = statementText(item);
       text.lines.forEach(function (line) {
-        // A negative amount is rounded the way the same amount is in the payout sheet.
-        rows.push([item.partner, "Statement", line.label, line.detail, line.amount < 0 ? -cents2(-line.amount) : cents2(line.amount)]);
+        rows.push([item.partner, "Statement", line.label, line.detail, cents2(line.amount)]);
       });
       text.terms.forEach(function (term) {
         rows.push([item.partner, "Terms used", term.label, term.value + " (" + term.source.toLowerCase() + ")", ""]);
@@ -1237,9 +1639,22 @@
   byId("balance").addEventListener("input", update);
   byId("compare-on").addEventListener("change", update);
   byId("file").addEventListener("change", function (event) {
-    loadFile(event.target.files[0]);
+    loadFile(event.target.files[0], loadText, byId("file-error"), byId("file-status"));
     event.target.value = "";
   });
+  byId("previous-file").addEventListener("change", function (event) {
+    loadFile(event.target.files[0], loadPrevious, byId("previous-error"), byId("previous-status"));
+    event.target.value = "";
+  });
+  byId("previous-sample").addEventListener("click", function () {
+    loadPrevious(window.RevShareSample.previous.text, window.RevShareSample.previous.name);
+  });
+  byId("previous-clear").addEventListener("click", clearPrevious);
+  byId("reporting").addEventListener("input", function () {
+    state.shown = PAGE;
+    renderBatch();
+  });
+  byId("export-periods").addEventListener("click", exportPeriods);
   var drop = byId("drop");
   ["dragenter", "dragover"].forEach(function (name) {
     drop.addEventListener(name, function (event) {
@@ -1254,7 +1669,7 @@
     });
   });
   drop.addEventListener("drop", function (event) {
-    loadFile(event.dataTransfer && event.dataTransfer.files[0]);
+    loadFile(event.dataTransfer && event.dataTransfer.files[0], loadText, byId("file-error"), byId("file-status"));
   });
   // A file dropped outside the box would otherwise make the browser open it.
   ["dragover", "drop"].forEach(function (name) {
@@ -1265,9 +1680,9 @@
   byId("sample").addEventListener("click", function () {
     loadText(window.RevShareSample.text, window.RevShareSample.name);
   });
-  ["col-partner", "col-revenue", "row-mode"]
+  ["col-partner", "col-revenue", "row-mode", "prev-partner", "prev-revenue", "prev-payout"]
     .concat(
-      FILE_COLUMNS.map(function (column) {
+      FILE_COLUMNS.concat([ADJUST_COLUMN, CURRENCY_COLUMN]).map(function (column) {
         return column.id;
       }),
     )

@@ -187,7 +187,9 @@
         <p class="help">
           Upload a CSV with a partner name column and a revenue column. Each partner's payout is
           worked out under the deal above, or under that partner's own terms if the file has them.
-          A file with several rows per partner, one per product or invoice, can be added up.
+          A file with several rows per partner, one per product or invoice, can be added up. The
+          file can also carry a currency per partner, refunds, and clawbacks, and you can compare
+          the result with last period.
         </p>
         <label id="drop" class="drop" for="file">
           <span class="drop-title">Drop a CSV here, or click to choose one</span>
@@ -232,7 +234,8 @@
             and tiers is skipped. The proposed deal, when you compare, is applied to every
             partner as it is.
             The held balance is what each partner is owed from earlier months. It is added to
-            this month's payout after the guarantee and the cap.
+            this month's payout after the guarantee and the cap. A balance below zero is a
+            negative balance left by a clawback. It comes off this month's payout.
           </p>
           <div class="columns columns-terms">
             <div class="field">
@@ -263,6 +266,50 @@
               <label for="col-balance">Held balance column ($)</label>
               <select id="col-balance"></select>
             </div>
+          </div>
+          <h3 class="spaced">Currencies, refunds, and clawbacks, if the file has them</h3>
+          <p class="help">
+            Revenue below zero is a refund. It lowers the share, and a minimum guarantee does not
+            make up for it. An adjustment is added to the payout after the guarantee and before
+            the cap. Write a clawback as a negative amount. A payout that ends below zero is not
+            paid. It is carried forward as a negative balance.
+          </p>
+          <div class="columns columns-terms">
+            <div class="field">
+              <label for="col-currency">Currency column</label>
+              <select id="col-currency"></select>
+              <p class="help">
+                A three-letter code such as EUR. A blank cell means the reporting currency.
+                Revenue and adjustments are converted. Terms and balances are always in the
+                reporting currency.
+              </p>
+            </div>
+            <div class="field">
+              <label for="col-adjustment">Adjustment column</label>
+              <select id="col-adjustment"></select>
+              <p class="help">An amount in the row's currency. Blank means none.</p>
+            </div>
+          </div>
+          <div id="rates" hidden>
+            <h3 class="spaced">Rates to the reporting currency</h3>
+            <p class="help">
+              Type what one unit of each currency is worth in the reporting currency. No rate is
+              looked up or filled in for you. A row whose currency has no rate is skipped and
+              listed, never guessed.
+            </p>
+            <div class="columns columns-terms">
+              <div class="field">
+                <label for="reporting">Reporting currency code</label>
+                <input id="reporting" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="3" value="USD" />
+                <p class="help">
+                  Rows with this code need no rate. The page shows reporting amounts with a
+                  dollar sign whatever the code.
+                </p>
+                <p class="error" id="reporting-error" role="alert" hidden></p>
+              </div>
+            </div>
+            <div id="rate-rows" class="columns columns-terms"></div>
+            <p id="rates-note" class="help" hidden></p>
           </div>
           <dl class="stats stats-wide">
             <div>
@@ -313,6 +360,85 @@
             </table>
           </div>
           <button type="button" id="more" class="button" hidden>Show more partners</button>
+
+          <h3 class="spaced" id="periods-title">Compare with last period</h3>
+          <p class="help">
+            Load a second CSV to see what changed for each partner: the payouts file this page
+            made last period, or last period's partner file. Partners are matched by name,
+            ignoring letter case and spaces at either end.
+          </p>
+          <div class="actions">
+            <label class="button pick" for="previous-file">Choose last period's CSV</label>
+            <input id="previous-file" class="offscreen" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
+            <button type="button" id="previous-sample" class="button">Try it with a sample last period</button>
+            <button type="button" id="previous-clear" class="button" hidden>Remove last period</button>
+            <span id="previous-status" class="help" role="status"></span>
+          </div>
+          <p id="previous-error" class="error" role="alert" hidden></p>
+          <div id="previous" hidden>
+            <div class="columns columns-terms">
+              <div class="field">
+                <label for="prev-partner">Last period, partner name column</label>
+                <select id="prev-partner"></select>
+              </div>
+              <div class="field">
+                <label for="prev-revenue">Last period, gross revenue column</label>
+                <select id="prev-revenue"></select>
+              </div>
+              <div class="field">
+                <label for="prev-payout">Last period, payout column</label>
+                <select id="prev-payout"></select>
+                <p class="help">
+                  A payouts file from this page has a Payout column, and its amounts are used as
+                  they are. For a partner file with no payouts, choose to work them out.
+                </p>
+              </div>
+            </div>
+            <p id="previous-note" class="help"></p>
+            <dl class="stats stats-wide">
+              <div>
+                <dt>In both periods</dt>
+                <dd id="period-both">0</dd>
+              </div>
+              <div>
+                <dt>New partners</dt>
+                <dd id="period-new">0</dd>
+              </div>
+              <div>
+                <dt>Dropped out</dt>
+                <dd id="period-dropped">0</dd>
+              </div>
+              <div>
+                <dt>Gross revenue change</dt>
+                <dd id="period-gross">$0</dd>
+              </div>
+              <div>
+                <dt>Payout change</dt>
+                <dd id="period-payout">$0</dd>
+              </div>
+            </dl>
+            <div class="actions">
+              <button type="button" id="export-periods" class="button">Download comparison as CSV</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Partner</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Gross revenue, last period</th>
+                    <th scope="col">Gross revenue, this period</th>
+                    <th scope="col">Gross revenue change</th>
+                    <th scope="col">Payout, last period</th>
+                    <th scope="col">Payout, this period</th>
+                    <th scope="col">Payout change</th>
+                  </tr>
+                </thead>
+                <tbody id="period-rows"></tbody>
+              </table>
+            </div>
+            <p id="period-more" class="help" hidden></p>
+          </div>
         </div>
       </section>
 

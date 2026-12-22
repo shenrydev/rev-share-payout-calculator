@@ -142,7 +142,8 @@ h2:focus {
   left: -9999px;
 }
 
-.drop:has(+ .offscreen:focus-visible) {
+.drop:has(+ .offscreen:focus-visible),
+.pick:has(+ .offscreen:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -185,6 +186,13 @@ h2:focus {
   font-size: 0.9rem;
   font-weight: 500;
   cursor: pointer;
+}
+
+/* A label that opens a file picker, drawn as a button. */
+.pick {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
 }
 
 .button:hover {
@@ -765,4 +773,9 @@ main {
 #deal-current legend + .field,
 #deal-proposed legend + .field {
   margin-top: 0;
+}
+
+/* The total at the foot of the comparison with last period. */
+tr.total td {
+  font-weight: 600;
 }
