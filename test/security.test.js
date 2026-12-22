@@ -124,12 +124,16 @@ test("a long or deeply repeated tiers cell is refused quickly", () => {
   assert.ok(Date.now() - started < 1000);
 });
 
-test("both downloads are saved by one function, and no script opens a window", () => {
+test("every download is saved by one function, and no script opens a window", () => {
   const app = read("app.js");
   assert.equal([...app.matchAll(/\.download = /g)].length, 1);
   assert.equal([...app.matchAll(/createObjectURL\(/g)].length, 1);
   assert.match(app, /saveCsv\(rows, "partner-payouts\.csv"\)/);
   assert.match(app, /saveCsv\(rows, "partner-statements\.csv"\)/);
+  assert.match(app, /saveCsv\(rows, "period-comparison\.csv"\)/);
+  // Three downloads, and each file name is fixed text, never built from a file.
+  const saves = [...app.matchAll(/saveCsv\(([^\n]*)\);/g)].map((m) => m[1]);
+  assert.deepEqual(saves.sort(), ['rows, "partner-payouts.csv"', 'rows, "partner-statements.csv"', 'rows, "period-comparison.csv"']);
   for (const name of scripts) assert.doesNotMatch(read(name), /window\.open|\.open\(|document\.domain|postMessage|execCommand/, `${name} opens a window or talks to one`);
 });
 
@@ -220,6 +224,93 @@ test("the file size and row limits are still in place", () => {
   assert.match(app, /var MAX_ROWS = 50000;/);
   assert.match(app, /file\.size > MAX_BYTES/);
   assert.match(app, /Csv\.parse\(text, \{ maxRows: MAX_ROWS \}\)/);
+  // The second file picker, for last period, goes through the same two limits.
+  assert.equal([...app.matchAll(/Csv\.parse\(/g)].length, 1);
+  assert.equal([...app.matchAll(/new FileReader\(/g)].length, 1);
+  assert.equal([...app.matchAll(/\.readAsText\(/g)].length, 1);
+  assert.equal([...html.matchAll(/<input[^>]*type="file"/g)].length, 2);
+  assert.equal([...app.matchAll(/loadFile\(event\./g)].length, 3);
+});
+
+test("no exchange rate is built in, looked up, or filled in", () => {
+  const { batch } = require("../payout.js");
+  require("../sample.js");
+  // Nothing maps a currency code to a number in any script or in the sample.
+  for (const name of scripts) {
+    assert.doesNotMatch(read(name), /\b[A-Z]{3}["']?\s*[:=]\s*["']?\d/, `${name} holds something that looks like a rate`);
+    assert.doesNotMatch(read(name), /exchange|forex|\bfx\b/i, `${name} mentions a rate source`);
+  }
+  // The rate fields are made empty apart from what was typed into them, and
+  // the reporting code is the only currency value in the page.
+  const app = read("app.js");
+  assert.match(app, /input\.value = state\.rateText\[code\] \|\| "";/);
+  assert.equal([...app.matchAll(/state\.rateText\[code\] = /g)].length, 1);
+  assert.match(app, /state\.rateText\[code\] = input\.value;/);
+  assert.doesNotMatch(html, /<input[^>]*id="rate/);
+  // With nothing typed, every row in another currency is skipped.
+  const deal = { model: "flat", rate: 30, deductions: 0, guarantee: 0, cap: null, threshold: 0 };
+  const codes = ["EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "USD"];
+  const result = batch(deal, codes.map((code) => ({ partner: code, gross: 100, currency: code })));
+  assert.equal(result.rows.length, 0);
+  assert.deepEqual(result.problems.map((problem) => problem.reason), codes.map((code) => "no rate was entered for " + code));
+});
+
+test("a hostile currency or adjustment cell is never used, repeated, or written out", () => {
+  const { serialize } = require("../csv.js");
+  const { batch, readCurrency, currencyCodes, parseAmount } = require("../payout.js");
+  const deal = { model: "flat", rate: 30, deductions: 0, guarantee: 0, cap: null, threshold: 0 };
+  const hostile = ['=HYPERLINK("x")', "+1+1", "@SUM(A1)", "<script>alert(1)</script>", "<b>", "=1+", "__proto__", "constructor", "EUR\n=1+1", "E=R", "E\u200bUR", "eur<"];
+  for (const cell of hostile) assert.deepEqual(readCurrency(cell), { error: "the currency is not a three-letter code" });
+  const rows = hostile.map((cell) => ({ partner: "P", gross: 100, currency: cell }));
+  assert.deepEqual(currencyCodes(rows, "USD"), []);
+  // Even with a rate under the hostile text as a key, the row is not paid.
+  const rates = Object.fromEntries(hostile.map((cell) => [cell, 2]));
+  const result = batch(deal, rows, { rates, reporting: "USD" });
+  assert.equal(result.rows.length, 0);
+  for (const problem of result.problems) assert.equal(problem.reason, "the currency is not a three-letter code");
+  // A code that is repeated in a reason is three capital letters and nothing else.
+  const missing = batch(deal, [{ partner: "P", gross: 100, currency: "abc" }]);
+  assert.equal(missing.problems[0].reason, "no rate was entered for ABC");
+  assert.equal(serialize([[missing.problems[0].reason]]), "no rate was entered for ABC");
+  // A formula in an adjustment cell is not a number, so the row is skipped.
+  for (const cell of ["=1+1", "+5", "@SUM(A1)", "-5+3", "1e5", "0x10", "<b>5</b>"]) {
+    const amount = parseAmount(cell);
+    assert.ok(isNaN(amount), cell);
+    const out = batch(deal, [{ partner: "P", gross: 100, adjust: amount }]);
+    assert.deepEqual(out.problems.map((problem) => problem.reason), ["the adjustment is not a usable amount"]);
+  }
+});
+
+test("the comparison keeps hostile partner names as text", () => {
+  const { serialize, parse } = require("../csv.js");
+  const { comparePeriods } = require("../payout.js");
+  const hostile = ['=HYPERLINK("x")', "+1+1", "-2+3", "@SUM(A1)", "\t=1+1", "<script>alert(1)</script>", "__proto__", "constructor"];
+  const result = comparePeriods(
+    hostile.map((partner) => ({ partner, gross: 100, payout: 30 })),
+    hostile.slice(2).map((partner) => ({ partner, gross: 50, payout: 10 })),
+  );
+  assert.equal(result.rows.length, hostile.length);
+  // Apart from the name, a row holds numbers, nulls, and one of three fixed words.
+  for (const row of result.rows) {
+    assert.ok(["both", "new", "dropped"].includes(row.status));
+    for (const [name, value] of Object.entries(row)) {
+      if (name !== "partner" && name !== "status") assert.ok(value === null || Number.isFinite(value));
+    }
+  }
+  const text = serialize(result.rows.map((row) => [row.partner, row.status, row.grossChange]));
+  const back = parse("Partner,Status,Change\r\n" + text);
+  for (const line of back.rows) assert.doesNotMatch(line[0], /^[=+\-@\t\r]/);
+  // The page shows a name with textContent, through the one node builder.
+  const app = read("app.js");
+  assert.match(app, /row\.appendChild\(make\("td", "", item\.partner\)\);/);
+});
+
+test("a negative amount in a download is a plain number, not a formula", () => {
+  const { serialize } = require("../csv.js");
+  const app = read("app.js");
+  // Amounts go through the rounding function, which returns a number.
+  assert.match(app, /function cents2\(value\) \{\n\s+return value < 0 \? -\(Math\.round\(-value \* 100\) \/ 100\) : Math\.round\(value \* 100\) \/ 100;/);
+  assert.equal(serialize([[-200, -0.5, "-200"]]), "-200,-0.5,'-200");
 });
 
 test("the sample data holds no contact details", () => {
@@ -227,6 +318,16 @@ test("the sample data holds no contact details", () => {
   const { text } = globalThis.RevShareSample;
   assert.doesNotMatch(text, /@|https?:|www\.|\.(com|net|org|io)\b/i);
   assert.doesNotMatch(text, /\d{3}\D{0,2}\d{3}\D\d{4}/);
+  // The sample for last period is mostly bare numbers side by side, which
+  // would look like phone numbers. Every cell that is not a bare number is
+  // checked the same way.
+  const { parse } = require("../csv.js");
+  const last = globalThis.RevShareSample.previous.text;
+  assert.doesNotMatch(last, /@|https?:|www\.|\.(com|net|org|io)\b/i);
+  const file = parse(last);
+  for (const row of [file.headers].concat(file.rows)) {
+    for (const cell of row) if (!/^-?\d+(\.\d+)?$/.test(cell)) assert.doesNotMatch(cell, /\d{3}\D{0,2}\d{3}\D\d{4}/);
+  }
 });
 
 test("there are no dependencies to compromise", () => {
