@@ -1,12 +1,13 @@
 // Made-up partners for the "Try it with sample data" button. None of these
-// companies exist and the amounts are invented.
+// companies exist and the amounts are invented. The file holds no
+// rates between currencies. Those are typed on the page.
 (function (root) {
   "use strict";
 
   root.RevShareSample = {
     name: "sample-partners.csv",
     text: [
-      "Partner ID,Partner,Channel,Gross Revenue,Share Rate %,Deductions %,Minimum Guarantee,Payout Cap,Payout Threshold,Held Balance,Tiers",
+      "Partner ID,Partner,Channel,Gross Revenue,Share Rate %,Deductions %,Minimum Guarantee,Payout Cap,Payout Threshold,Held Balance,Tiers,Currency,Adjustment",
       'P-101,Harbor Pine Media,Publisher,"$84,200.00",35%,,,"$25,000",,,',
       'P-102,Northgate Deals,Affiliate,"$61,750.50",,,,,,,',
       'P-103,Brightwell Reviews,Publisher,"$48,300.00",,,,,,,',
@@ -25,6 +26,32 @@
       'P-116,Sable Creek Studio,Creator,"$58,600.00",,,,,,,20% to 10000; 30% to 50000; 40% above',
       "P-117,Fennel Yard Guides,Affiliate,$90.00,,,,,,,",
       "P-117,Fennel Yard Guides,Affiliate,$110.00,,,,,,,",
+      'P-118,Wren Hollow Journal,Newsletter,"5,200.00",,,,,,,,EUR,',
+      'P-119,Dapple Court Reviews,Publisher,"3,000.00",,,,,,,,GBP,',
+      "P-120,Bramble Quay Deals,Affiliate,$640.00,,,$500,,,,,,-$700.00",
     ].join("\n"),
+    // A payouts file as this page writes it, for the same made-up partners one
+    // period earlier. It was made by running the page on invented revenue.
+    previous: {
+      name: "sample-last-period-payouts.csv",
+      text: [
+        "Partner,Gross revenue,Deductions,Net revenue,Payout,Held balance in,Paid now,Held,Balance to carry forward,Effective rate %,Status,Share type,Share rate %,Tiers,Deductions %,Minimum guarantee,Cap,Payout threshold,Terms from the file,Refunds,Clawback from refunds,Adjustment applied,Original currency,Original gross revenue,Rate used",
+        'Harbor Pine Media,79600,3980,75620,25000,0,25000,0,0,31.41,"Pay, at the cap",Flat,35,,5,0,25000,50,"Share rate, cap",0,0,0,,,',
+        "Northgate Deals,66300,3315,62985,18895.5,0,18895.5,0,0,28.5,Pay,Flat,30,,5,0,,50,None,0,0,0,,,",
+        "Brightwell Reviews,41850,2092.5,39757.5,11927.25,0,11927.25,0,0,28.5,Pay,Flat,30,,5,0,,50,None,0,0,0,,,",
+        'Copperline Creators,27900,1395,26505,10602,0,10602,0,0,38,Pay,Flat,40,,5,10000,,50,"Share rate, guarantee",0,0,0,,,',
+        "Quill and Ledger Blog,17240.5,862.03,16378.48,4913.54,0,4913.54,0,0,28.5,Pay,Flat,30,,5,0,,50,None,0,0,0,,,",
+        "Summit Row Coupons,13100,655,12445,3733.5,0,3733.5,0,0,28.5,Pay,Flat,30,,5,0,,50,None,0,0,0,,,",
+        "Tidewater Newsletter,8450,169,8281,2484.3,0,2484.3,0,0,29.4,Pay,Flat,30,,2,0,,50,Deductions,0,0,0,,,",
+        "Lanternfish Video,7020,351,6669,2000.7,0,2000.7,0,0,28.5,Pay,Flat,30,,5,0,,50,None,0,0,0,,,",
+        "Old Mill Weekly,3600,180,3420,1026,0,1026,0,0,28.5,Pay,Flat,30,,5,0,,1000,Threshold,0,0,0,,,",
+        "Redfern Home Guides,1180,59,1121,336.3,0,336.3,0,0,28.5,Pay,Flat,30,,5,0,,50,None,0,0,0,,,",
+        'Vireo Wellness Notes,40,2,38,11.4,7.1,0,11.4,18.5,28.5,"Held, under threshold",Flat,30,,5,0,,50,None,0,0,0,,,',
+        "Halcyon Freight Digest,310,15.5,294.5,88.35,0,88.35,0,0,28.5,Pay,Flat,30,,5,0,,50,None,0,0,0,,,",
+        'Marlowe Street Picks,20,1,19,5.7,6.3,0,5.7,12,28.5,"Held, under threshold",Flat,30,,5,0,,50,None,0,0,0,,,',
+        "Sable Creek Studio,52400,2620,49780,13934,0,13934,0,0,26.59,Pay,Tiers,,20% to 10000; 30% to 50000; 40% above (marginal),5,0,,50,Tiers,0,0,0,,,",
+        "Osprey Lane Digest,2750,137.5,2612.5,783.75,0,783.75,0,0,28.5,Pay,Flat,30,,5,0,,50,None,0,0,0,,,",
+      ].join("\r\n"),
+    },
   };
 })(typeof globalThis !== "undefined" ? globalThis : this);

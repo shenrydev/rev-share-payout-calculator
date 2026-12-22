@@ -3,9 +3,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { parse } = require("../csv.js");
-const { batch, parseAmount } = require("../payout.js");
+const { batch, statement, comparePeriods, currencyCodes, parseAmount } = require("../payout.js");
 require("../sample.js");
 const sample = globalThis.RevShareSample.text;
+const lastPeriod = globalThis.RevShareSample.previous.text;
+// Made-up rates, typed on the page for the example in the README. The page
+// and the sample file hold no rates of their own.
+const typed = { rates: { EUR: 1.1, GBP: 1.25 }, reporting: "USD" };
 
 const pageDeal = {
   model: "flat",
@@ -38,7 +42,10 @@ function rowsOf(text) {
   return file.rows.map((row) => {
     const terms = {};
     for (const name of Object.keys(columns)) if (at(columns[name]) !== -1) terms[name] = row[at(columns[name])];
-    return { partner: row[at("Partner")], gross: parseAmount(row[at("Gross Revenue")]), terms };
+    const item = { partner: row[at("Partner")], gross: parseAmount(row[at("Gross Revenue")]), terms };
+    if (at("Currency") !== -1) item.currency = row[at("Currency")];
+    if (at("Adjustment") !== -1) item.adjust = row[at("Adjustment")].trim() === "" ? 0 : parseAmount(row[at("Adjustment")]);
+    return item;
   });
 }
 const cents = (value) => Math.round(value * 100) / 100;
@@ -77,6 +84,11 @@ test("a file with no tiers column and one row per partner still gives the same p
     keep: 174023.13,
     partners: 13,
     heldPartners: 2,
+    clawbacks: 0,
+    clawbackPartners: 0,
+    owedIn: 0,
+    owed: 0,
+    owedPartners: 0,
   });
   assert.deepEqual(
     result.rows.map((row) => cents(row.result.payout)),
@@ -119,38 +131,142 @@ test("the sample file has a partner split over two rows that is only paid once t
   assert.equal(whole.count, 2);
   assert.equal(cents(whole.result.payout), 57);
   assert.equal(cents(whole.result.payable), 57);
-  assert.deepEqual(added.combined, { rows: 18, partners: 17 });
+  assert.deepEqual(added.combined, { rows: 21, partners: 20 });
 });
 
-// The numbers the README gives for the sample file.
+// The numbers the README gives for the sample file, with the example rates typed in.
 test("the sample file gives the totals the README states", () => {
-  const each = batch(pageDeal, rowsOf(sample));
+  const each = batch(pageDeal, rowsOf(sample), typed);
   assert.deepEqual(rounded(each.totals), {
-    gross: 327106.5,
-    net: 311030.47,
-    payout: 97472.34,
+    gross: 337216.5,
+    net: 320634.97,
+    payout: 99971.29,
     balance: 30.5,
-    payable: 96501.89,
+    payable: 99200.84,
     held: 988.95,
     carry: 1000.95,
-    keep: 213558.13,
-    partners: 16,
+    keep: 220663.68,
+    partners: 19,
     heldPartners: 4,
+    clawbacks: -700,
+    clawbackPartners: 1,
+    owedIn: 0,
+    owed: -200,
+    owedPartners: 1,
   });
   assert.equal(each.skipped, 2);
-  const added = batch(pageDeal, rowsOf(sample), { combine: true });
+  const added = batch(pageDeal, rowsOf(sample), Object.assign({ combine: true }, typed));
   assert.deepEqual(rounded(added.totals), {
-    gross: 327106.5,
-    net: 311030.47,
-    payout: 97472.34,
+    gross: 337216.5,
+    net: 320634.97,
+    payout: 99971.29,
     balance: 30.5,
-    payable: 96558.89,
+    payable: 99257.84,
     held: 931.95,
     carry: 943.95,
-    keep: 213558.13,
-    partners: 15,
+    keep: 220663.68,
+    partners: 18,
     heldPartners: 2,
+    clawbacks: -700,
+    clawbackPartners: 1,
+    owedIn: 0,
+    owed: -200,
+    owedPartners: 1,
   });
   assert.equal(added.skipped, 2);
   assert.equal(added.skippedRows, 2);
+  assert.deepEqual(added.combined, { rows: 21, partners: 20 });
+});
+
+test("until a rate is typed, the sample's two partners in other currencies are skipped and say why", () => {
+  assert.deepEqual(currencyCodes(rowsOf(sample), "USD"), ["EUR", "GBP"]);
+  const none = batch(pageDeal, rowsOf(sample), { rates: {}, reporting: "USD" });
+  assert.equal(none.skipped, 4);
+  assert.deepEqual(none.problems.slice(2), [
+    { index: 18, partner: "Wren Hollow Journal", reason: "no rate was entered for EUR" },
+    { index: 19, partner: "Dapple Court Reviews", reason: "no rate was entered for GBP" },
+  ]);
+  assert.equal(cents(none.totals.gross), 327746.5);
+  assert.equal(cents(none.totals.payout), 97272.34);
+  assert.equal(cents(none.totals.payable), 96501.89);
+  assert.equal(none.totals.partners, 17);
+  // One rate typed pays that partner and still skips the other.
+  const one = batch(pageDeal, rowsOf(sample), { rates: { EUR: 1.1 }, reporting: "USD" });
+  assert.deepEqual(one.problems.slice(2).map((problem) => problem.partner), ["Dapple Court Reviews"]);
+});
+
+test("the sample file has two partners paid from another currency", () => {
+  const now = batch(pageDeal, rowsOf(sample), typed);
+  const wren = now.rows.find((item) => item.partner === "Wren Hollow Journal");
+  assert.deepEqual(wren.currencies.map((entry) => [entry.code, entry.rate, entry.gross]), [["EUR", 1.1, 5200]]);
+  assert.equal(cents(wren.result.gross), 5720);
+  assert.equal(cents(wren.result.net), 5434);
+  assert.equal(cents(wren.result.payout), 1630.2);
+  const dapple = now.rows.find((item) => item.partner === "Dapple Court Reviews");
+  assert.deepEqual(dapple.currencies.map((entry) => [entry.code, entry.rate, entry.gross]), [["GBP", 1.25, 3000]]);
+  assert.equal(cents(dapple.result.gross), 3750);
+  assert.equal(cents(dapple.result.payout), 1068.75);
+});
+
+test("the sample file has a clawback that a guarantee does not hide and that leaves a negative balance", () => {
+  const now = batch(pageDeal, rowsOf(sample), typed);
+  const row = now.rows.find((item) => item.partner === "Bramble Quay Deals");
+  assert.deepEqual(row.fromFile, ["guarantee"]);
+  assert.deepEqual(
+    statement(row).lines.map((line) => [line.kind, cents(line.amount)]),
+    [
+      ["gross", 640],
+      ["deductions", -32],
+      ["net", 608],
+      ["band", 182.4],
+      ["guarantee", 317.6],
+      ["adjust", -700],
+      ["payout", -200],
+      ["balance", 0],
+      ["payable", 0],
+      ["carry", -200],
+    ],
+  );
+});
+
+// The sample for last period is a payouts file as the page writes it.
+test("the sample last period compares with the sample file as the README states", () => {
+  const file = parse(lastPeriod);
+  const at = (name) => file.headers.indexOf(name);
+  assert.deepEqual(file.headers.slice(0, 5), ["Partner", "Gross revenue", "Deductions", "Net revenue", "Payout"]);
+  const previous = file.rows.map((row) => ({ partner: row[at("Partner")], gross: parseAmount(row[at("Gross revenue")]), payout: parseAmount(row[at("Payout")]) }));
+  const now = batch(pageDeal, rowsOf(sample), typed);
+  const current = now.rows.map((item) => ({ partner: item.partner, gross: item.result.gross, payout: item.result.payout }));
+  const result = comparePeriods(current, previous);
+  assert.deepEqual(result.counts, { both: 14, added: 4, dropped: 1 });
+  assert.deepEqual(result.unnamed, { current: 0, previous: 0 });
+  assert.deepEqual(rounded(result.totals), {
+    previousGross: 321760.5,
+    gross: 337216.5,
+    previousPayout: 95742.29,
+    payout: 99971.29,
+    grossChange: 15456,
+    grossPercent: 4.8,
+    payoutChange: 4229,
+    payoutPercent: 4.42,
+  });
+  const row = (name) => result.rows.find((item) => item.partner === name);
+  const brightwell = row("Brightwell Reviews");
+  assert.deepEqual(
+    [brightwell.status, brightwell.previousGross, brightwell.gross, cents(brightwell.grossChange), cents(brightwell.grossPercent)],
+    ["both", 41850, 48300, 6450, 15.41],
+  );
+  assert.deepEqual([brightwell.previousPayout, cents(brightwell.payout), cents(brightwell.payoutChange), cents(brightwell.payoutPercent)], [11927.25, 13765.5, 1838.25, 15.41]);
+  // A partner at its guarantee: revenue fell 19.43% and the payout only 5.68%.
+  const copperline = row("Copperline Creators");
+  assert.deepEqual([cents(copperline.grossPercent), cents(copperline.payoutChange), cents(copperline.payoutPercent)], [-19.43, -602, -5.68]);
+  assert.deepEqual(result.rows.filter((item) => item.status === "new").map((item) => item.partner), ["Fennel Yard Guides", "Wren Hollow Journal", "Dapple Court Reviews", "Bramble Quay Deals"]);
+  assert.deepEqual(result.rows.filter((item) => item.status === "dropped").map((item) => [item.partner, item.previousGross, item.previousPayout]), [["Osprey Lane Digest", 2750, 783.75]]);
+});
+
+test("the sample last period carries the held balances the sample file brings in", () => {
+  const file = parse(lastPeriod);
+  const at = (name) => file.headers.indexOf(name);
+  const carried = Object.fromEntries(file.rows.map((row) => [row[at("Partner")], Number(row[at("Balance to carry forward")])]).filter((pair) => pair[1] !== 0));
+  assert.deepEqual(carried, { "Vireo Wellness Notes": 18.5, "Marlowe Street Picks": 12 });
 });

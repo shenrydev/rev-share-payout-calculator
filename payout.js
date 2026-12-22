@@ -1,18 +1,31 @@
 // Revenue share math. No dependencies. Works in the browser and in Node.
 //
-// A deal turns a partner's gross revenue into a payout in five steps:
-//   1. Take deductions off the gross to get net revenue.
+// A deal turns a partner's gross revenue into a payout in these steps:
+//   1. Take deductions off the gross to get net revenue. Refunds, which are
+//      negative revenue, are part of the gross.
 //   2. Apply the share: one flat rate, or tiers.
-//   3. Raise the result to the minimum guarantee, if there is one.
-//   4. Lower it to the cap, if there is one.
-//   5. Add any balance held from earlier periods. Pay the total if it reaches
-//      the payout threshold. If not, hold it and carry it forward.
+//   3. Raise the share to the minimum guarantee, if there is one. The
+//      guarantee looks at the share on revenue before refunds, so a clawback
+//      from refunds always comes off in full.
+//   4. Add the adjustment, if there is one. A negative one is a clawback.
+//   5. Lower the result to the cap, if there is one.
+//   6. Add any balance from earlier periods, held or negative. Pay the total
+//      if it reaches the payout threshold. Hold it if it is under the
+//      threshold. Pay nothing and carry it as a negative balance if it is
+//      below zero.
+//
+// Money is never rounded on the way. Every step works on the full number and
+// the page rounds once, when it shows or writes an amount.
 
 (function (root) {
   "use strict";
 
   var MAX_MONEY = 1e12;
   var MAX_TIERS = 8;
+  var MAX_RATE = 1e6;
+  // Half a cent. A total closer to zero than this is zero, so a balance that
+  // a payout clears exactly is never left open by a rounding error.
+  var ZERO = 0.005;
 
   function isNumber(value) {
     return typeof value === "number" && isFinite(value);
@@ -92,6 +105,8 @@
   }
 
   // The share of net revenue before any guarantee, cap, or threshold.
+  // Net revenue below zero, when refunds are larger than revenue, gets a
+  // negative share at the flat rate, or at the first tier's rate.
   // Returns { share, bands }. bands lists what each tier contributed.
   function shareOf(deal, net) {
     if (deal.model === "flat") {
@@ -104,10 +119,12 @@
     var bands = [];
     var from = 0;
     var total = 0;
-    deal.tiers.forEach(function (tier) {
+    deal.tiers.forEach(function (tier, index) {
       var top = tier.upTo === null ? Infinity : tier.upTo;
       var revenue;
-      if (deal.tierMode === "whole") {
+      if (net < 0) {
+        revenue = index === 0 ? net : 0;
+      } else if (deal.tierMode === "whole") {
         // The tier that the revenue lands in sets the rate for all of it.
         var landsHere = net > from && net <= top;
         var emptyFirst = net === 0 && from === 0;
@@ -124,52 +141,94 @@
   }
 
   // Decides what is paid now and what is carried forward.
-  // payout: this period's payout, after the guarantee and the cap.
-  // balance: what is held from earlier periods and not yet paid.
-  // The two are added. If the total reaches the threshold, all of it is paid
-  // and nothing is carried. If not, nothing is paid and the total is carried.
+  // payout: this period's payout, after the guarantee, any clawback, and the
+  //         cap. It is below zero when clawbacks are larger than the earnings.
+  // balance: what came in from earlier periods. Above zero is a held balance,
+  //          owed to the partner. Below zero is a negative balance, left by a
+  //          clawback that was larger than a payout.
+  // The two are added.
+  //   Total at or over the threshold: all of it is paid, nothing is carried.
+  //   Total above zero and under the threshold: nothing is paid, the total
+  //   is carried as a held balance.
+  //   Total below zero: nothing is paid, the total is carried as a negative
+  //   balance. The threshold plays no part.
+  //   Total within half a cent of zero: nothing is paid or carried.
   // The guarantee and the cap never see the balance. They apply to this
   // period's payout only.
   // Returns { total, payable, held, carry }. held is the part of this
-  // period's payout that is not paid now.
+  // period's payout that is held under the threshold.
   function settle(payout, threshold, balance) {
     var total = balance + payout;
-    var isHeld = total > 0 && total < threshold;
+    if (Math.abs(total) < ZERO) return { total: total, payable: 0, held: 0, carry: 0 };
+    if (total < 0) return { total: total, payable: 0, held: 0, carry: total };
+    var isHeld = total < threshold;
     return {
       total: total,
       payable: isHeld ? 0 : total,
-      held: isHeld ? payout : 0,
+      held: isHeld ? Math.max(0, Math.min(payout, total)) : 0,
       carry: isHeld ? total : 0,
     };
   }
 
   // Works out one period's payout for one partner. The deal must be valid.
-  // balance is what is held from earlier periods. Leave it out for none.
+  // gross is the revenue with refunds already taken off. It can be negative.
+  // balance is what came in from earlier periods: above zero for a held
+  // balance, below zero for a negative one. Leave it out for none.
+  // extra is optional:
+  //   refunds: the part of gross that is refunds, zero or negative. Left out,
+  //            a negative gross is all refunds and a positive one has none.
+  //   adjust: an amount added to the payout after the guarantee and before
+  //           the cap. A negative one is a clawback.
+  // The order, and how a clawback meets each rule:
+  //   The share is worked out on net revenue after refunds.
+  //   The guarantee looks at the share on revenue before refunds. What
+  //   refunds took off the share, the clawback, still comes off after the
+  //   guarantee, and so does a negative adjustment. A guarantee never
+  //   swallows a clawback.
+  //   The cap comes last and only ever lowers a payout.
   // Returns:
   //   gross, deducted, net: the revenue before and after deductions
-  //   share: what the rate or tiers give
-  //   payout: after the guarantee and the cap
-  //   balance: the held balance that came in
-  //   payable: what is paid now, payout plus balance. 0 when that total is
-  //            under the threshold.
-  //   held: the part of this period's payout that is not paid now
-  //   carry: the balance to carry into the next period
+  //   sales, refunds: gross split into revenue before refunds and refunds
+  //   share: what the rate or tiers give on net revenue after refunds
+  //   shareBefore: what they would give with no refunds
+  //   clawback: share minus shareBefore. Zero or negative.
+  //   raised: what the guarantee added. Zero or more.
+  //   adjust: the adjustment that came in
+  //   capped: what the cap took off. Zero or negative.
+  //   payout: share plus raised plus adjust plus capped. Can be negative.
+  //   balance: the balance that came in
+  //   payable: what is paid now. 0 when payout plus balance is under the
+  //            threshold or below zero.
+  //   held: the part of this period's payout that is held under the threshold
+  //   carry: the balance to carry into the next period. Negative when the
+  //          partner ends the period below zero.
   //   keep: what is left for you, net revenue minus payout. Can be negative
   //         when a guarantee is larger than the net revenue.
-  //   effectiveRate: payout as a percent of gross
-  //   adjustment: "guarantee", "cap", or "" for which rule changed the share
+  //   effectiveRate: payout as a percent of gross. 0 when gross is not above
+  //                  zero.
+  //   adjustment: "guarantee", "cap", or "" for which rule changed the
+  //               payout. "cap" when both did.
   //   bands: the tier breakdown
-  function calculate(deal, gross, balance) {
+  function calculate(deal, gross, balance, extra) {
+    var refunds = extra && isNumber(extra.refunds) ? Math.min(0, extra.refunds) : Math.min(0, gross);
+    var adjust = extra && isNumber(extra.adjust) ? extra.adjust : 0;
+    var sales = gross - refunds;
     var deducted = (gross * deal.deductions) / 100;
     var net = gross - deducted;
     var shared = shareOf(deal, net);
-    var payout = shared.share;
+    var shareBefore = refunds === 0 ? shared.share : shareOf(deal, sales - (sales * deal.deductions) / 100).share;
+    var clawback = refunds === 0 ? 0 : shared.share - shareBefore;
+    var earned = shareBefore;
     var adjustment = "";
-    if (payout < deal.guarantee) {
-      payout = deal.guarantee;
+    if (earned < deal.guarantee) {
+      earned = deal.guarantee;
       adjustment = "guarantee";
     }
+    var raised = earned - shareBefore;
+    var payout = earned + clawback + adjust;
+    var capped = 0;
     if (deal.cap !== null && payout > deal.cap) {
+      capped = deal.cap - payout;
       payout = deal.cap;
       adjustment = "cap";
     }
@@ -179,14 +238,21 @@
       gross: gross,
       deducted: deducted,
       net: net,
+      sales: sales,
+      refunds: refunds,
       share: shared.share,
+      shareBefore: shareBefore,
+      clawback: clawback,
+      raised: raised,
+      adjust: adjust,
+      capped: capped,
       payout: payout,
       balance: before,
       payable: settled.payable,
       held: settled.held,
       carry: settled.carry,
       keep: net - payout,
-      effectiveRate: gross === 0 ? 0 : (payout / gross) * 100,
+      effectiveRate: gross > 0 ? (payout / gross) * 100 : 0,
       adjustment: adjustment,
       bands: shared.bands,
     };
@@ -336,13 +402,15 @@
     };
   }
 
-  // Reads an amount as people type it: "$12,500.50", " 1200 ", "(300)".
+  // Reads an amount as people type it: "$12,500.50", " 1200 ", "(300)",
+  // "-$300", "$-300". Brackets and a leading minus both mean negative.
   // Returns NaN for anything that is not a plain amount.
   function parseAmount(value) {
     var text = value === null || value === undefined ? "" : String(value).trim();
     if (text === "") return NaN;
+    text = text.replace(/[$€£\s]/g, "");
     var negative = /^\(.*\)$/.test(text) || /^-/.test(text);
-    text = text.replace(/^[(-]|\)$/g, "").replace(/[$€£\s]/g, "").replace(/,(?=\d{3}(\D|$))/g, "");
+    text = text.replace(/^[(-]|\)$/g, "").replace(/,(?=\d{3}(\D|$))/g, "");
     if (!/^\d+(\.\d+)?$|^\.\d+$/.test(text)) return NaN;
     var amount = Number(text);
     return negative ? -amount : amount;
@@ -365,17 +433,18 @@
     var hasSign = /%$/.test(text);
     var value = parseAmount(term.percent ? text.replace(/\s*%$/, "") : text);
     if (isNaN(value)) return { error: "the " + term.label + " is not a number" };
-    if (value < 0) return { error: "the " + term.label + " is negative" };
+    if (value < 0 && !term.signed) return { error: "the " + term.label + " is negative" };
     // 0.35 could mean 35% or 0.35%. Paying the wrong one is costly, so ask.
     if (term.percent && !hasSign && value > 0 && value < 1) {
       return { error: "the " + term.label + " is " + text + ", which could be a fraction. Write 35 for 35%, or " + text + "% if you mean under 1%" };
     }
     if (term.percent && value > 100) return { error: "the " + term.label + " is over 100%" };
-    if (value > MAX_MONEY) return { error: "the " + term.label + " is too large" };
+    if (Math.abs(value) > MAX_MONEY) return { error: "the " + term.label + " is too large" };
     return { value: value };
   }
 
-  var ROW_BALANCE = { name: "balance", label: "held balance", plural: "held balances", percent: false };
+  // The balance may be below zero: a negative balance carried from a clawback.
+  var ROW_BALANCE = { name: "balance", label: "held balance", plural: "held balances", percent: false, signed: true };
   var MAX_TIERS_TEXT = 400;
 
   // Reads tiers written as text in one cell of a partner file:
@@ -458,8 +527,8 @@
   // text from the file. A blank or missing term uses the page deal. A row with
   // its own rate is paid that flat rate, not the page's tiers. A row with its
   // own tiers is paid those tiers, not the page's rate or tiers. A row with
-  // both is refused. balance is the partner's held balance from earlier
-  // periods. Blank means none.
+  // both is refused. balance is the partner's balance from earlier periods,
+  // held or negative. Blank means none.
   // Returns { deal, balance, balanceFromFile, fromFile, errors }. fromFile
   // names the terms that came from the file. balanceFromFile says whether the
   // balance did. deal is null when errors is not empty.
@@ -508,8 +577,82 @@
     return { deal: errors.length ? null : deal, balance: balance, balanceFromFile: balanceFromFile, fromFile: fromFile, errors: errors };
   }
 
+  // Revenue below zero is a refund, so it is usable.
   function usableGross(gross) {
-    return isNumber(gross) && gross >= 0 && gross <= MAX_MONEY;
+    return isNumber(gross) && Math.abs(gross) <= MAX_MONEY;
+  }
+
+  // Reads a currency cell. Returns { blank }, { code } in capitals, or
+  // { error }. The error never repeats what the cell held.
+  function readCurrency(cell) {
+    var text = cell === null || cell === undefined ? "" : String(cell).trim();
+    if (text === "") return { blank: true };
+    if (!/^[A-Za-z]{3}$/.test(text)) return { error: "the currency is not a three-letter code" };
+    return { code: text.toUpperCase() };
+  }
+
+  function reportingCode(options) {
+    var read = readCurrency(options && options.reporting);
+    return read.code || "";
+  }
+
+  // The currency codes in the rows that need a rate, in A to Z order. A blank
+  // cell and the reporting currency need none. A cell that is not a code is
+  // left out here and reported by batch.
+  function currencyCodes(rows, reporting) {
+    var own = reportingCode({ reporting: reporting });
+    var seen = new Set();
+    rows.forEach(function (row) {
+      var read = readCurrency(row.currency);
+      if (read.code && read.code !== own) seen.add(read.code);
+    });
+    return Array.from(seen).sort();
+  }
+
+  // Turns one row's revenue and adjustment into the reporting currency.
+  // options.rates maps a code to what one unit of it is worth in the
+  // reporting currency. A rate is never looked up or assumed: a row whose
+  // currency has no usable rate gets a fault and is skipped by batch.
+  // Returns { partner, gross, adjust, terms, faults, money }. money is null
+  // for the reporting currency, or { code, rate, gross, adjust } with the
+  // amounts as the file gave them.
+  function convertRow(row, options) {
+    var out = { partner: row.partner, gross: row.gross, adjust: row.adjust === undefined ? 0 : row.adjust, terms: row.terms, faults: [], money: null };
+    var read = readCurrency(row.currency);
+    if (read.error) out.faults.push(read.error);
+    if (!read.code || read.code === reportingCode(options)) return out;
+    var rates = options && options.rates;
+    var rate = rates && Object.prototype.hasOwnProperty.call(rates, read.code) ? rates[read.code] : NaN;
+    if (!isNumber(rate) || rate <= 0 || rate > MAX_RATE) {
+      out.faults.push("no rate was entered for " + read.code);
+      return out;
+    }
+    out.money = { code: read.code, rate: rate, gross: row.gross, adjust: out.adjust };
+    if (isNumber(row.gross)) out.gross = row.gross * rate;
+    if (isNumber(out.adjust)) out.adjust = out.adjust * rate;
+    return out;
+  }
+
+  function usableAdjust(adjust) {
+    return adjust === undefined || (isNumber(adjust) && Math.abs(adjust) <= MAX_MONEY);
+  }
+
+  // Adds one row's amounts to the list of what a partner had in each
+  // currency. list holds { code, rate, gross, adjust, converted,
+  // convertedAdjust }. code is "" for the reporting currency.
+  function addMoney(list, row) {
+    var code = row.money ? row.money.code : "";
+    var entry = null;
+    for (var i = 0; i < list.length; i++) if (list[i].code === code) entry = list[i];
+    if (!entry) {
+      entry = { code: code, rate: row.money ? row.money.rate : 1, gross: 0, adjust: 0, converted: 0, convertedAdjust: 0 };
+      list.push(entry);
+    }
+    var adjust = row.adjust === undefined ? 0 : row.adjust;
+    entry.gross += row.money ? row.money.gross : row.gross;
+    entry.adjust += row.money ? row.money.adjust : adjust;
+    entry.converted += row.gross;
+    entry.convertedAdjust += adjust;
   }
 
   function partnerKey(partner) {
@@ -524,14 +667,18 @@
   // per invoice. Rows belong to the same partner when their names match,
   // ignoring letter case and spaces at either end. A row with no name is
   // never joined to another row.
-  // Revenue is summed. Each term may be blank on some rows and set on others,
+  // Revenue is summed, refunds included, and so are adjustments. Rows may be
+  // in different currencies once convertRow has turned them into one.
+  // Each term may be blank on some rows and set on others,
   // as long as every row that sets it means the same thing: 35 and 35% agree,
   // 35 and 40 do not. A partner whose rows disagree is not resolved here. It
   // gets a reason, and so does one with a row that cannot be read.
-  // Returns [{ partner, gross, terms, index, count, reasons }] in the order
-  // the partners first appear. partner and index are those of the first row.
-  // count is how many rows went in. terms holds each term as text, taken from
-  // the first row that sets it.
+  // Returns [{ partner, gross, refunds, adjust, currencies, terms, index,
+  // count, reasons }] in the order the partners first appear. partner and
+  // index are those of the first row. count is how many rows went in.
+  // refunds is the negative part of gross. currencies is what addMoney
+  // builds. terms holds each term as text, taken from the first row that
+  // sets it.
   function groupRows(rows) {
     var groups = [];
     var byKey = new Map();
@@ -539,13 +686,23 @@
       var key = partnerKey(row.partner);
       var group = key === "" ? undefined : byKey.get(key);
       if (!group) {
-        group = { partner: row.partner, gross: 0, terms: {}, index: index, count: 0, reasons: [], bad: 0, read: {}, errors: [], differ: {} };
+        group = { partner: row.partner, gross: 0, refunds: 0, adjust: 0, currencies: [], terms: {}, index: index, count: 0, reasons: [], bad: 0, read: {}, errors: [], differ: {} };
         groups.push(group);
         if (key !== "") byKey.set(key, group);
       }
       group.count++;
-      if (usableGross(row.gross)) group.gross += row.gross;
-      else group.bad++;
+      var usable = usableGross(row.gross);
+      if (usable) {
+        group.gross += row.gross;
+        if (row.gross < 0) group.refunds += row.gross;
+      } else group.bad++;
+      var faults = (row.faults || []).slice();
+      if (usableAdjust(row.adjust)) group.adjust += row.adjust === undefined ? 0 : row.adjust;
+      else faults.push("the adjustment is not a usable amount");
+      faults.forEach(function (fault) {
+        if (group.errors.indexOf(fault) === -1) group.errors.push(fault);
+      });
+      if (usable && faults.length === 0) addMoney(group.currencies, row);
       if (!row.terms) return;
       GROUP_TERMS.forEach(function (term) {
         var cell = row.terms[term.name];
@@ -575,42 +732,84 @@
       GROUP_TERMS.forEach(function (term) {
         if (group.differ[term.name]) reasons.push("its rows have different " + term.plural);
       });
-      return { partner: group.partner, gross: group.gross, terms: group.terms, index: group.index, count: group.count, reasons: reasons };
+      return {
+        partner: group.partner,
+        gross: group.gross,
+        refunds: group.refunds,
+        adjust: group.adjust,
+        currencies: group.currencies,
+        terms: group.terms,
+        index: group.index,
+        count: group.count,
+        reasons: reasons,
+      };
     });
   }
 
   // Works out payouts for many partners.
-  // rows: [{ partner, gross, terms }]. terms is optional and holds that
-  // partner's own terms and held balance as text from the file. See rowDeal.
+  // rows: [{ partner, gross, adjust, currency, terms }]. gross below zero is
+  // a refund. adjust is optional: an amount added to the payout, negative for
+  // a clawback. currency is optional: the cell of a currency column. terms is
+  // optional and holds that partner's own terms and balance as text from the
+  // file. See rowDeal.
   // options.combine: leave it out and each row is its own payout. Set it and
   // the rows of each partner are added up first, so the guarantee, the cap,
-  // the threshold, and the held balance apply once per partner. See groupRows.
-  // A row whose gross is not a usable number, or whose terms are not usable,
-  // is skipped, counted, and listed in problems with the reason. When rows
-  // are added up, a partner is skipped whole, and so is one whose rows carry
-  // different terms.
+  // the threshold, and the balance apply once per partner. See groupRows.
+  // options.rates and options.reporting: see convertRow. Revenue and
+  // adjustments are converted before anything is added up. Terms and
+  // balances are always in the reporting currency.
+  // A row whose gross is not a usable number, whose currency has no rate, or
+  // whose terms are not usable, is skipped, counted, and listed in problems
+  // with the reason. When rows are added up, a partner is skipped whole, and
+  // so is one whose rows carry different terms.
   // Returns { rows, skipped, skippedRows, problems, totals, repeated,
   // combined }.
-  // rows: [{ partner, result, deal, fromFile, balanceFromFile, index, count }].
-  //   index is the partner's first row, counted from 0. count is how many
-  //   rows were added up, 1 when rows are not added up.
+  // rows: [{ partner, result, deal, fromFile, balanceFromFile, index, count,
+  //   currencies }]. index is the partner's first row, counted from 0. count
+  //   is how many rows were added up, 1 when rows are not added up.
+  //   currencies is what the partner had in each currency. See addMoney.
   // problems: [{ index, partner, reason }], with count as well when rows are
   //   added up. skipped counts problems. skippedRows counts the rows in them.
   // repeated: how many partner names are on more than one row.
   // combined: null, or { rows, partners } when rows are added up: how many
   //   rows were read and how many partners they made, skipped ones included.
-  // In totals, balance is what came in, carry is what goes to the next period,
-  // and heldPartners counts the partners with something to carry.
+  // In totals:
+  //   balance is the held balance that came in, owedIn the negative balance
+  //   that came in. carry is the held balance going to the next period and
+  //   heldPartners counts the partners with one. owed is the negative
+  //   balance going to the next period, as a negative amount, and
+  //   owedPartners counts the partners with one.
+  //   clawbacks is what refunds and negative adjustments took off payouts, as
+  //   a negative amount. clawbackPartners counts the partners with any.
   function batch(deal, rows, options) {
     var combine = Boolean(options && options.combine);
-    var totals = { gross: 0, net: 0, payout: 0, balance: 0, payable: 0, held: 0, carry: 0, keep: 0, partners: 0, heldPartners: 0 };
+    var totals = {
+      gross: 0,
+      net: 0,
+      payout: 0,
+      balance: 0,
+      payable: 0,
+      held: 0,
+      carry: 0,
+      keep: 0,
+      partners: 0,
+      heldPartners: 0,
+      clawbacks: 0,
+      clawbackPartners: 0,
+      owedIn: 0,
+      owed: 0,
+      owedPartners: 0,
+    };
     var out = [];
     var problems = [];
     var skippedRows = 0;
     var repeated = 0;
-    var items = rows;
+    var converted = rows.map(function (row) {
+      return convertRow(row, options);
+    });
+    var items = converted;
     if (combine) {
-      items = groupRows(rows);
+      items = groupRows(converted);
       items.forEach(function (group) {
         if (group.count > 1) repeated++;
       });
@@ -629,7 +828,11 @@
       var count = combine ? row.count : 1;
       var reasons = combine ? row.reasons : [];
       var own = null;
-      if (!combine && !usableGross(row.gross)) reasons.push("the revenue is not a usable amount");
+      if (!combine) {
+        if (!usableGross(row.gross)) reasons.push("the revenue is not a usable amount");
+        reasons = reasons.concat(row.faults);
+        if (!usableAdjust(row.adjust)) reasons.push("the adjustment is not a usable amount");
+      }
       // A partner whose rows do not agree has no one set of terms to check.
       if (!combine || reasons.length === 0) {
         own = rowDeal(deal, row.terms);
@@ -642,18 +845,43 @@
         skippedRows += count;
         return;
       }
-      var result = calculate(own.deal, row.gross, own.balance);
-      out.push({ partner: row.partner, result: result, deal: own.deal, fromFile: own.fromFile, balanceFromFile: own.balanceFromFile, index: index, count: count });
+      var currencies = row.currencies;
+      if (!combine) {
+        currencies = [];
+        addMoney(currencies, row);
+      }
+      var result = calculate(own.deal, row.gross, own.balance, { refunds: combine ? row.refunds : Math.min(0, row.gross), adjust: row.adjust });
+      out.push({
+        partner: row.partner,
+        result: result,
+        deal: own.deal,
+        fromFile: own.fromFile,
+        balanceFromFile: own.balanceFromFile,
+        index: index,
+        count: count,
+        currencies: currencies,
+      });
+      var taken = result.clawback + Math.min(0, result.adjust);
       totals.gross += result.gross;
       totals.net += result.net;
       totals.payout += result.payout;
-      totals.balance += result.balance;
+      if (result.balance > 0) totals.balance += result.balance;
+      else totals.owedIn += result.balance;
       totals.payable += result.payable;
       totals.held += result.held;
-      totals.carry += result.carry;
       totals.keep += result.keep;
       totals.partners++;
-      if (result.carry > 0) totals.heldPartners++;
+      if (result.carry > 0) {
+        totals.carry += result.carry;
+        totals.heldPartners++;
+      } else if (result.carry < 0) {
+        totals.owed += result.carry;
+        totals.owedPartners++;
+      }
+      if (taken < 0) {
+        totals.clawbacks += taken;
+        totals.clawbackPartners++;
+      }
     });
     return {
       rows: out,
@@ -671,19 +899,33 @@
   // row: one entry of batch().rows.
   // Returns { lines, terms }.
   // lines, in order, each with a kind and an amount:
-  //   "gross": gross revenue. count is how many rows were added up.
+  //   "original": only there when some revenue came in another currency. One
+  //           per currency. code is the currency, "" for the reporting one.
+  //           original is the amount in that currency, rate what one unit is
+  //           worth, and amount the converted revenue.
+  //   "sales" and "refunds": only there when there are refunds. Revenue
+  //           before refunds, and the refunds as a negative amount.
+  //   "gross": gross revenue, after refunds. count is how many rows were
+  //           added up.
   //   "deductions": what came off, as a negative amount. rate is the percent.
   //   "net": net revenue.
   //   "band": the share from one tier, or from the flat rate. Carries from,
   //           upTo, rate, and revenue. flat is true for a flat rate.
   //   "share": the bands added up. Only there for tiers. Carries tierMode.
-  //   "guarantee" or "cap": only there when it changed the payout. amount is
-  //           the change, so share plus this is the payout. Carries before
-  //           and after.
-  //   "payout": this period's payout, after the guarantee and the cap.
-  //   "balance": the held balance brought in.
-  //   "payable": what is paid now. Carries total, threshold, and isHeld.
-  //   "carry": the balance carried forward.
+  //   "guarantee": only there when it raised the payout. amount is what it
+  //           added. before is the share on revenue before refunds, after
+  //           the guarantee, and clawback what refunds took off the share,
+  //           which still comes off.
+  //   "adjust": only there when there is an adjustment. parts lists what
+  //           came in another currency as { code, rate, original }.
+  //   "cap": only there when it lowered the payout. amount is the change.
+  //           Carries before and after.
+  //   "payout": this period's payout. The share, the guarantee, the
+  //           adjustment, and the cap lines add up to it.
+  //   "balance": the balance brought in. Negative for a negative balance.
+  //   "payable": what is paid now. Carries total, threshold, isHeld, and
+  //           isOwed, which is true when the total is below zero.
+  //   "carry": the balance carried forward. Negative for a negative balance.
   // terms: [{ name, value, fromFile }] for the share ("rate", or "tiers" with
   //   tiers and tierMode in place of value), "deductions", "guarantee", "cap"
   //   (value null for none), "threshold", and "balance".
@@ -695,21 +937,56 @@
       return row.fromFile.indexOf(name) !== -1;
     }
 
-    var lines = [
-      { kind: "gross", amount: result.gross, count: row.count || 1 },
-      { kind: "deductions", amount: result.deducted === 0 ? 0 : -result.deducted, rate: deal.deductions },
-      { kind: "net", amount: result.net },
-    ];
+    var lines = [];
+    var currencies = row.currencies || [];
+    var foreign = currencies.filter(function (entry) {
+      return entry.code !== "";
+    });
+    if (foreign.length > 0) {
+      currencies.forEach(function (entry) {
+        lines.push({ kind: "original", amount: entry.converted, code: entry.code, rate: entry.rate, original: entry.gross });
+      });
+    }
+    if (result.refunds !== 0) {
+      lines.push({ kind: "sales", amount: result.sales });
+      lines.push({ kind: "refunds", amount: result.refunds });
+    }
+    lines.push({ kind: "gross", amount: result.gross, count: row.count || 1 });
+    lines.push({ kind: "deductions", amount: result.deducted === 0 ? 0 : -result.deducted, rate: deal.deductions });
+    lines.push({ kind: "net", amount: result.net });
     result.bands.forEach(function (band) {
       lines.push({ kind: "band", amount: band.share, from: band.from, upTo: band.upTo, rate: band.rate, revenue: band.revenue, flat: flat });
     });
     if (!flat) lines.push({ kind: "share", amount: result.share, tierMode: deal.tierMode });
-    if (result.adjustment) {
-      lines.push({ kind: result.adjustment, amount: result.payout - result.share, before: result.share, after: result.payout });
+    if (result.raised > 0) {
+      lines.push({ kind: "guarantee", amount: result.raised, before: result.shareBefore, after: deal.guarantee, clawback: result.clawback });
+    }
+    if (result.adjust !== 0) {
+      lines.push({
+        kind: "adjust",
+        amount: result.adjust,
+        parts: foreign
+          .filter(function (entry) {
+            return entry.adjust !== 0;
+          })
+          .map(function (entry) {
+            return { code: entry.code, rate: entry.rate, original: entry.adjust };
+          }),
+      });
+    }
+    if (result.capped < 0) {
+      lines.push({ kind: "cap", amount: result.capped, before: result.payout - result.capped, after: result.payout });
     }
     lines.push({ kind: "payout", amount: result.payout });
     lines.push({ kind: "balance", amount: result.balance });
-    lines.push({ kind: "payable", amount: result.payable, total: result.balance + result.payout, threshold: deal.threshold, isHeld: result.carry > 0 });
+    lines.push({
+      kind: "payable",
+      amount: result.payable,
+      total: result.balance + result.payout,
+      threshold: deal.threshold,
+      isHeld: result.carry > 0,
+      isOwed: result.carry < 0,
+    });
     lines.push({ kind: "carry", amount: result.carry });
 
     var terms = [
@@ -725,6 +1002,93 @@
     return { lines: lines, terms: terms };
   }
 
+  function partnerName(partner) {
+    return partner === null || partner === undefined ? "" : String(partner).trim();
+  }
+
+  // The change from one amount to the next as a percent of the first. null
+  // when the first is not above zero, where a percent would mean nothing.
+  function percentChange(previous, now) {
+    return previous > 0 ? ((now - previous) / previous) * 100 : null;
+  }
+
+  // Sets this period's payouts next to last period's, partner by partner.
+  // current and previous: [{ partner, gross, payout }]. Several entries with
+  // the same partner name are added up first. Names match the way they do
+  // when rows are added up: letter case and spaces at either end are ignored.
+  // An entry with no name cannot be matched, so it is left out and counted.
+  // Returns { rows, totals, counts, unnamed }.
+  // rows: [{ partner, status, previousGross, gross, grossChange, grossPercent,
+  //   previousPayout, payout, payoutChange, payoutPercent }]. This period's
+  //   partners come first, in their order, then the ones that dropped out.
+  //   status is "both", "new", or "dropped". A new partner has previous
+  //   amounts of null, a dropped one has current amounts of null, and the
+  //   change counts the missing side as zero, so a dropped partner with
+  //   revenue last period is down 100 percent. A percent is null when the
+  //   previous amount is not above zero.
+  // totals: the same amounts added up over every row.
+  // counts: { both, added, dropped }.
+  // unnamed: { current, previous }, how many entries had no name.
+  function comparePeriods(current, previous) {
+    function gather(list) {
+      var map = new Map();
+      var unnamed = 0;
+      list.forEach(function (item) {
+        var key = partnerKey(item.partner);
+        if (key === "") {
+          unnamed++;
+          return;
+        }
+        var entry = map.get(key);
+        if (!entry) {
+          entry = { partner: partnerName(item.partner), gross: 0, payout: 0 };
+          map.set(key, entry);
+        }
+        entry.gross += item.gross;
+        entry.payout += item.payout;
+      });
+      return { map: map, unnamed: unnamed };
+    }
+    var now = gather(current);
+    var then = gather(previous);
+    var rows = [];
+    var totals = { previousGross: 0, gross: 0, previousPayout: 0, payout: 0 };
+    var counts = { both: 0, added: 0, dropped: 0 };
+    function add(partner, before, after) {
+      var status = before && after ? "both" : after ? "new" : "dropped";
+      var was = before || { gross: 0, payout: 0 };
+      var is = after || { gross: 0, payout: 0 };
+      rows.push({
+        partner: partner,
+        status: status,
+        previousGross: before ? was.gross : null,
+        gross: after ? is.gross : null,
+        grossChange: is.gross - was.gross,
+        grossPercent: percentChange(was.gross, is.gross),
+        previousPayout: before ? was.payout : null,
+        payout: after ? is.payout : null,
+        payoutChange: is.payout - was.payout,
+        payoutPercent: percentChange(was.payout, is.payout),
+      });
+      counts[status === "new" ? "added" : status]++;
+      totals.previousGross += was.gross;
+      totals.gross += is.gross;
+      totals.previousPayout += was.payout;
+      totals.payout += is.payout;
+    }
+    now.map.forEach(function (entry, key) {
+      add(entry.partner, then.map.get(key), entry);
+    });
+    then.map.forEach(function (entry, key) {
+      if (!now.map.has(key)) add(entry.partner, entry, null);
+    });
+    totals.grossChange = totals.gross - totals.previousGross;
+    totals.grossPercent = percentChange(totals.previousGross, totals.gross);
+    totals.payoutChange = totals.payout - totals.previousPayout;
+    totals.payoutPercent = percentChange(totals.previousPayout, totals.payout);
+    return { rows: rows, totals: totals, counts: counts, unnamed: { current: now.unnamed, previous: then.unnamed } };
+  }
+
   var api = {
     validateDeal: validateDeal,
     settle: settle,
@@ -737,7 +1101,11 @@
     batch: batch,
     groupRows: groupRows,
     statement: statement,
+    readCurrency: readCurrency,
+    currencyCodes: currencyCodes,
+    comparePeriods: comparePeriods,
     parseAmount: parseAmount,
+    MAX_RATE: MAX_RATE,
     MAX_MONEY: MAX_MONEY,
     MAX_TIERS: MAX_TIERS,
   };

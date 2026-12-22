@@ -119,7 +119,7 @@ test("batch totals partners and counts held payouts and bad rows", () => {
     { partner: "A", gross: 1000 },
     { partner: "B", gross: 200 },
     { partner: "C", gross: NaN },
-    { partner: "D", gross: -5 },
+    { partner: "D", gross: 2e12 },
   ]);
   assert.equal(result.rows.length, 2);
   assert.equal(result.skipped, 2);
@@ -278,7 +278,7 @@ test("batch reads a held balance from each row and totals what is carried forwar
     { partner: "B", gross: 100, terms: { balance: "70" } },
     { partner: "C", gross: 100, terms: { balance: "" } },
     { partner: "D", gross: 0, terms: { balance: "20" } },
-    { partner: "E", gross: 100, terms: { balance: "-5" } },
+    { partner: "E", gross: 100, terms: { balance: "9000000000000" } },
     { partner: "F", gross: 100, terms: { balance: "soon" } },
   ]);
   assert.deepEqual(result.rows.map((row) => row.result.carry), [80, 0, 30, 20]);
@@ -290,7 +290,7 @@ test("batch reads a held balance from each row and totals what is carried forwar
   near(result.totals.held, 60);
   near(result.totals.carry, 130);
   assert.equal(result.totals.heldPartners, 3);
-  assert.deepEqual(result.problems.map((problem) => problem.reason), ["the held balance is negative", "the held balance is not a number"]);
+  assert.deepEqual(result.problems.map((problem) => problem.reason), ["the held balance is too large", "the held balance is not a number"]);
   // What came in plus what was earned equals what was paid plus what is carried.
   near(result.totals.balance + result.totals.payout, result.totals.payable + result.totals.carry);
 });
@@ -582,7 +582,7 @@ test("a partner with a row that cannot be read is skipped whole when rows are ad
     [
       { partner: "A", gross: 100 },
       { partner: "A", gross: NaN },
-      { partner: "A", gross: -5 },
+      { partner: "A", gross: Infinity },
       { partner: "B", gross: NaN },
       { partner: "C", gross: 100, terms: { rate: "abc" } },
       { partner: "C", gross: 100, terms: { rate: "abc" } },
