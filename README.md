@@ -26,12 +26,15 @@ Everything runs in your browser. Your deal terms and partner revenue are never u
 - **Compares two periods:** load last period's file next to this one. See each partner's change in gross revenue and payout, as an amount and a percent, plus new partners and partners that dropped out.
 - **Converts a currency per partner:** the CSV can carry a three-letter currency code per row. You type the rate for each code. No rate is looked up or built in.
 - **Handles refunds and clawbacks:** revenue below zero and an adjustment column lower a payout. A payout that ends below zero is not paid and is carried forward as a negative balance.
+- **Holds a payment back:** mark a partner on hold in the CSV. Nothing is paid to that partner this period, and the amount is carried forward and shown as "Held, payment on hold".
+- **Works out withholding:** a percent held back from what is paid now, per partner from a CSV column or as a default typed on the page. It gets its own line on the statement and its own columns in the download. This is arithmetic only. It is not tax advice.
 - **Reports bad rows:** a row with a value it cannot use is skipped and listed with its row number and the reason. So is a partner whose rows carry different terms.
 - **Exports the payout sheet:** download a CSV with payout, amount paid now, amount held, the balance to carry forward, the terms used, and status for every partner. One more download holds the comparison with last period.
 - **Makes a statement per partner:** a plain view of how one partner's payout was worked out, to print or save as a PDF from the print dialog. One more download holds every partner's statement.
+- **Prints every statement at once:** one button lays out all the statements, one partner to a page, and opens the print dialog.
 - **Copies a summary:** one click gives you plain text for an email or a deal note.
 
-Press **Try it with sample data** on the page to see the partner list work on made-up partners first. The sample has partners with their own terms, one with its own tiers, one split over two rows, two paid in other currencies, one with a clawback, and two rows that are skipped. **Try it with a sample last period** then loads a made-up payouts file to compare with. [What the sample shows](#what-the-sample-shows) has the numbers.
+Press **Try it with sample data** on the page to see the partner list work on made-up partners first. The sample has partners with their own terms, one with its own tiers, one split over two rows, two paid in other currencies, one with a clawback, one on hold, one with withholding, and two rows that are skipped. **Try it with a sample last period** then loads a made-up payouts file to compare with. [What the sample shows](#what-the-sample-shows) has the numbers.
 
 ## Use it
 
@@ -68,7 +71,7 @@ The payout is worked out in these steps, in this order.
 | 5. Held balance | Any balance held from earlier months is added to the payout. | Payout $28.50, held balance $30, total $58.50 |
 | 6. Threshold | A total under the threshold is held, not paid. A total at or over it is paid in full. | Total $58.50, threshold $50, paid |
 
-A partner file can add refunds, an adjustment, and a negative balance to these steps. [Refunds, clawbacks, and negative balances](#refunds-clawbacks-and-negative-balances) says where each one goes.
+A partner file can add refunds, an adjustment, and a negative balance to these steps. [Refunds, clawbacks, and negative balances](#refunds-clawbacks-and-negative-balances) says where each one goes. A hold and withholding come after step 6. See [Payment holds](#payment-holds) and [Withholding](#withholding).
 
 No amount is rounded between steps. Every step works on the full number, and an amount is rounded once, when the page shows it or writes it to a file.
 
@@ -147,6 +150,7 @@ The file can carry any of these optional columns. The page guesses them from the
 - A blank held balance means none. A balance below zero is a negative balance left by a clawback. See [Refunds, clawbacks, and negative balances](#refunds-clawbacks-and-negative-balances).
 - The tiers column is picked for you only when its header is `Tiers`, `Share tiers`, `Rate tiers`, or `Payout tiers`. Pick it yourself for any other header.
 - The results table and the download show the terms each partner got and which of them came from the file.
+- Two more optional columns, a payment hold and a withholding rate, have their own sections: [Payment holds](#payment-holds) and [Withholding](#withholding).
 
 #### Tiers per partner
 
@@ -239,6 +243,42 @@ More on these rules:
 
 Example from the sample file: Bramble Quay Deals has $640 of gross revenue, a $500 guarantee, and a -$700 adjustment. The share is $182.40. The guarantee adds $317.60 to make $500. The adjustment takes $700 off. The payout is -$200, so nothing is paid and -$200 is carried forward.
 
+#### Payment holds
+
+**Payment hold column** is optional. It marks a partner whose payment should wait, for any reason you have. The page does not ask why.
+
+- A cell that says `yes`, `y`, `true`, `1`, `hold`, or `on hold`, in any letter case, puts the partner on hold. `no`, `n`, `false`, `0`, or a blank cell does not.
+- Any other text skips the row and lists it with the reason "the hold mark is not yes or no". The page does not guess.
+- A partner on hold is not paid this period. What would have been paid, the payout plus any balance brought in, is carried forward as a held balance.
+- The status is **Held, payment on hold**. The statement says the payment is on hold and gives the amount carried forward.
+- The payout, what you keep, and the effective rate do not change. Only what is paid now and what is carried do.
+- A hold does nothing to a partner who would not be paid anyway: one under the threshold, or one that ends below zero. Those keep their own status.
+- When rows are added up, one `yes` on any row of a partner holds the whole partner. A partner with `yes` on one row and `no` on another is skipped and listed with "its rows have different hold marks".
+- The column is picked for you only when its header is `Hold`, `On hold`, `Hold payment`, `Hold payout`, `Payment hold`, or `Payout hold`.
+- The download's own column is named **Payment on hold**, which the page does not pick. A hold is for one period. To keep a partner on hold next period, mark it again.
+- The note under the totals says how many partners are on hold and how much is carried forward for them.
+
+Example from the sample file: Redfern Home Guides has $940 of gross revenue and a $267.90 payout, and its Hold cell says `yes`. Nothing is paid, and $267.90 is carried forward.
+
+#### Withholding
+
+Withholding is a percent held back from a payment. **This is arithmetic only. It is not tax advice.** The page does not know whether any withholding applies to a partner, at what rate, or what you must do with the amount. Ask someone qualified.
+
+- **Default withholding (%)** is typed on the page. It applies to every partner in the file. Blank means none.
+- **Withholding column (%)** is optional. A cell there sets the rate for that partner and takes the place of the default. A blank cell uses the default. `0` means none for that partner.
+- Rates are written like every other rate in a file: `10` or `10%`. A rate between 0 and 1 with no percent sign, such as `0.1`, skips the row. So does a rate below 0 or over 100.
+- The rate is applied to what is paid now, after every other step: the guarantee, the cap, any balance brought in, and the threshold.
+- Nothing is withheld from an amount that is not paid. A payout held under the threshold or on hold is carried forward whole, and withholding applies in the period it is paid.
+- A held balance paid out this period is part of what is paid now, so it is withheld on as well.
+- **Paid now** stays the amount before withholding, on the page and in the download. **Withheld** and **Paid after withholding** are shown next to it. The two always add up to Paid now.
+- The payout, the total payout, what you keep, and the effective rate are all before withholding. The withheld amount is not counted as yours.
+- The withheld amount is not rounded when it is worked out. It is rounded once, when it is shown or written.
+- When rows are added up, a partner whose rows give different rates is skipped and listed with "its rows have different withholding rates".
+- The column is picked for you only when its header is `Withholding`, `Withholding rate`, or one of those with `%`, `percent`, or `pct` after it.
+- The comparison with last period is on the payout, so withholding does not change it.
+
+Example from the sample file: Summit Row Coupons has a $3,431.40 payout and `10%` in the Withholding % column. $343.14 is withheld and $3,088.26 is paid after withholding.
+
 #### Compare with last period
 
 Under the partner table, **Compare with last period** takes a second CSV. It can be either of these.
@@ -286,10 +326,14 @@ Each row of the partner table has a **Statement** button. It opens a plain state
 | Adjustment | Only when there is one. Says what it was in its own currency, if not the reporting one. |
 | Cap | Only when it lowered the payout. The amount is the change. |
 | Payout for this period | Always. Negative when clawbacks are larger than the earnings. |
-| Balance brought in, paid now, balance carried forward | Always. A negative balance is named as one. |
-| Terms used | Each term, its value, and whether it came from the file or the page |
+| Balance brought in, paid now, balance carried forward | Always. A negative balance is named as one. A payment on hold says so on the paid now line. |
+| Withholding, paid now after withholding | Only when the partner has a withholding rate above zero. They come between paid now, which is then named "Due now, before withholding", and the balance carried forward. |
+| Terms used | Each term, its value, and whether it came from the file or the page. A withholding rate and a payment hold are listed when the partner has one. |
 
 - **Print** opens the browser's print dialog. Only the statement prints, dark on white, with no buttons. Choose "Save as PDF" there if you want a file.
+- **Print all statements**, above the partner table, lays out the statement of every partner in the table in place of the rest of the page and opens the print dialog. Each partner starts on a new page. Close the dialog and the statements stay on screen to read. **Print** opens the dialog again.
+- Printing all of them uses the same page and the browser's own print dialog. No new window or tab is opened and no file is made.
+- At most 500 statements are laid out at once. For a longer list the page says so, lays out the first 500, and the statements download has them all.
 - **Back to all partners**, or the Escape key, returns to the table at the row you came from.
 - The statement has no logo, no addresses, and no payment details. It says it is an estimate worked out from the terms entered, not an invoice.
 - Amounts are shown the way the rest of the page shows them: to the cent under $1,000, to the dollar above.
@@ -298,19 +342,20 @@ Each row of the partner table has a **Statement** button. It opens a plain state
 
 #### The download
 
-`partner-payouts.csv` has one row per partner with these columns: Partner, Gross revenue, Deductions, Net revenue, Payout, Held balance in, Paid now, Held, Balance to carry forward, Effective rate %, Status, Share type, Share rate %, Tiers, Deductions %, Minimum guarantee, Cap, Payout threshold, Terms from the file. When rows are added up it also has Rows added up. With the comparison on it also has Proposed payout and Change. Six columns always come last: Refunds, Clawback from refunds, Adjustment applied, Original currency, Original gross revenue, and Rate used.
+`partner-payouts.csv` has one row per partner with these columns: Partner, Gross revenue, Deductions, Net revenue, Payout, Held balance in, Paid now, Held, Balance to carry forward, Effective rate %, Status, Share type, Share rate %, Tiers, Deductions %, Minimum guarantee, Cap, Payout threshold, Terms from the file. When rows are added up it also has Rows added up. With the comparison on it also has Proposed payout and Change. Six columns always follow: Refunds, Clawback from refunds, Adjustment applied, Original currency, Original gross revenue, and Rate used. Four more come last: Payment on hold, Withholding %, Withheld, and Paid after withholding. New columns are only ever added at the end.
 
 - Every amount is in the reporting currency except **Original gross revenue**, which is what the file gave in **Original currency**. A partner with rows in more than one currency says `Mixed` there.
 - **Gross revenue** is after refunds. **Refunds** is the part that was refunds. **Clawback from refunds** is what they took off the share.
-- **Balance to carry forward** is above zero for a held balance and below zero for a negative balance.
+- **Balance to carry forward** is above zero for a held balance and below zero for a negative balance. It includes what a hold stopped.
+- **Payment on hold** is `Yes` or `No`. **Paid now** is before withholding, and **Paid after withholding** is Paid now minus **Withheld**.
 
 Tiers are written in the form the page reads, such as `20% to 10000; 30% to 50000; 40% above (marginal)`, so the file reads back the same way.
 
-To build next month's file, keep **Balance to carry forward** next to each partner and put in the new revenue. The page picks that column as the held balance. If you upload the download as it is, the page also reads its terms columns as each partner's own terms. Set those pickers to **Not in the file** if you want the deal on the page to apply. The page does not pick the download's Adjustment applied or Original currency columns, so last period's clawback is not taken twice and nothing is converted twice.
+To build next month's file, keep **Balance to carry forward** next to each partner and put in the new revenue. The page picks that column as the held balance. If you upload the download as it is, the page also reads its terms columns as each partner's own terms. Set those pickers to **Not in the file** if you want the deal on the page to apply. The page does not pick the download's Adjustment applied or Original currency columns, so last period's clawback is not taken twice and nothing is converted twice. It does not pick Payment on hold either. It does pick Withholding %, as it picks the other terms columns.
 
 #### What the sample shows
 
-These are example numbers. They come from running the page on the made-up sample file with the deal the page opens with: a 30% flat share, 5% deductions, and a $50 threshold. Two partners in the sample are in other currencies, so the numbers below have two made-up rates typed in: `1.1` for EUR and `1.25` for GBP. They are for the example only. A test checks every number here.
+These are example numbers. They come from running the page on the made-up sample file with the deal the page opens with: a 30% flat share, 5% deductions, and a $50 threshold. Two partners in the sample are in other currencies, so the numbers below have two made-up rates typed in: `1.1` for EUR and `1.25` for GBP. They are for the example only. The default withholding is left blank. A test checks every number here.
 
 | | Each row is its own payout | Rows added up |
 |---|---|---|
@@ -319,15 +364,22 @@ These are example numbers. They come from running the page on the made-up sample
 | Rows skipped | 2 | 2 |
 | Gross revenue | $337,216.50 | $337,216.50 |
 | Total payout | $99,971.29 | $99,971.29 |
-| Paid now | $99,200.84 | $99,257.84 |
-| Balance to carry forward | $1,000.95, for 4 payouts | $943.95, for 2 partners |
+| Paid now | $98,932.94 | $98,989.94 |
+| Balance to carry forward | $1,268.85, for 5 payouts | $1,211.85, for 3 partners |
+| Of that, on hold | $267.90, for 1 partner | $267.90, for 1 partner |
 | Negative balance carried forward | -$200.00, for 1 partner | -$200.00, for 1 partner |
+| Withheld | $343.14, from 1 partner | $343.14, from 1 partner |
+| Paid after withholding | $98,589.80 | $98,646.80 |
 
 - The page shows large amounts to the dollar, so it reads $337,217 and $99,971.
 - Added up, the 21 rows make 20 partners. Two are skipped, one for revenue that is not a number and one for a share rate over 100%.
 - The $57 difference in what is paid now is Fennel Yard Guides, held as two rows and paid as one.
 - The total payout counts the -$200 payout of Bramble Quay Deals. Nothing is paid to that partner.
-- Before any rate is typed, the two partners in other currencies are skipped as well: 4 rows skipped, 17 payouts, $327,746.50 of gross revenue, a total payout of $97,272.34, and $96,501.89 paid now.
+- Before any rate is typed, the two partners in other currencies are skipped as well: 4 rows skipped, 17 payouts, $327,746.50 of gross revenue, a total payout of $97,272.34, and $96,233.99 paid now.
+- Redfern Home Guides is on hold: its $267.90 payout is carried forward, not paid. Summit Row Coupons has 10% withholding: $343.14 of its $3,431.40 is withheld.
+- With the hold and withholding columns set to **Not in the file**, paid now is $99,200.84 and $99,257.84, and $1,000.95 and $943.95 are carried forward, as they were before the sample had those columns.
+- With `10` typed as the default withholding and each row its own payout, $9,893.29 is withheld from 12 payouts and $89,039.65 is paid after withholding.
+- With every statement laid out for printing, the sample gives 19 statements. In a test in Chromium on Letter paper they printed on 19 pages.
 - Wren Hollow Journal: EUR 5,200.00 at 1.1 is $5,720.00 and pays $1,630.20. Dapple Court Reviews: GBP 3,000.00 at 1.25 is $3,750.00 and pays $1,068.75.
 
 Compared with the sample last period, each row its own payout:
@@ -360,7 +412,10 @@ Compared with the sample last period, each row its own payout:
 - **Refunds or a negative balance in the one-deal form.** The form at the top takes revenue and a held balance of zero or more. Refunds, adjustments, and negative balances are read from a partner file.
 - **Compare more than two periods.** The comparison is this period against one other file.
 - **Match renamed partners across periods.** A partner whose name changed shows as one that dropped out and one that is new.
-- **Tax, withholding, or accounting treatment.** This is a planning tool. Check it against your contract before you pay anyone.
+- **Tax or accounting treatment.** This is a planning tool. Withholding here is a percent you type, taken off a payment. It is not tax advice. The page does not know whether any withholding applies, at what rate, or how to report or pay over what was withheld. Check the output against your contract before you pay anyone.
+- **Say why a payment is on hold, or release it.** A hold is a yes in the file for one period. The page keeps no reason and no history.
+- **Withholding in the one-deal form.** Holds and withholding are for a partner file. The form at the top does not take them.
+- **Print more than 500 statements at once.** Use the statements download for a longer list, or split the file.
 
 ## Security
 
@@ -379,13 +434,13 @@ node --test
 | File | What it is |
 |---|---|
 | `index.html` | The page |
-| `payout.js` | The revenue share math: tiers, guarantee, cap, threshold, held and negative balances, refunds and clawbacks, currency conversion, terms and tiers per partner, adding up rows, statement lines, the comparison of two deals and of two periods, break-even, and the chart series |
+| `payout.js` | The revenue share math: tiers, guarantee, cap, threshold, held and negative balances, refunds and clawbacks, payment holds, withholding, currency conversion, terms and tiers per partner, adding up rows, statement lines, the comparison of two deals and of two periods, break-even, and the chart series |
 | `csv.js` | Reads and writes CSV, with no dependencies |
 | `app.js` | Connects the page to the math |
 | `sample.js` | Made-up partners for the sample buttons: this period's partner file and last period's payouts file |
 | `guard.js` | Keeps the page hidden if another site tries to embed it |
 | `style.css` | Styles, light and dark |
-| `test/` | Tests for the math, the clawback rules, currency conversion, the period comparison, the CSV reader, the sample files' numbers, and the security promises |
+| `test/` | Tests for the math, the clawback rules, holds and withholding, currency conversion, the period comparison, the CSV reader, the sample files' numbers, and the security promises |
 
 ## Want payouts that run themselves?
 
