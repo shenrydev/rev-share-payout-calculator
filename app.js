@@ -1123,7 +1123,7 @@
     var payment = batch.payment;
     var showWithholding = payment.rated > 0;
     byId("batch-withheld").textContent = money(payment.withheld);
-    byId("batch-net").textContent = money(payment.paid);
+    byId("batch-net").textContent = money(RevShare.afterWithholding(totals.payable, payment.withheld));
     byId("batch-withheld-box").hidden = !showWithholding;
     byId("batch-net-box").hidden = !showWithholding;
 
@@ -1153,7 +1153,7 @@
       notes.push(plural(payment.holdPartners, "partner") + (payment.holdPartners === 1 ? " is" : " are") + " on hold in the file. Nothing is paid there, and " + money(payment.onHold) + " is carried forward.");
     }
     if (showWithholding) {
-      notes.push("Withholding holds back " + money(payment.withheld) + " from " + plural(payment.withheldPartners, "partner") + ", so " + money(payment.paid) + " is paid after withholding. This is arithmetic only, not tax advice.");
+      notes.push("Withholding holds back " + money(payment.withheld) + " from " + plural(payment.withheldPartners, "partner") + ", so " + money(RevShare.afterWithholding(totals.payable, payment.withheld)) + " is paid after withholding. This is arithmetic only, not tax advice.");
     }
     if (totals.clawbackPartners > 0) {
       notes.push("Refunds and clawbacks took " + money(-totals.clawbacks) + " off the payout of " + plural(totals.clawbackPartners, "partner") + ".");
@@ -1226,7 +1226,7 @@
       }
       if (showWithholding) {
         row.appendChild(make("td", "", money(item.result.withheld)));
-        row.appendChild(make("td", "", money(item.result.paid)));
+        row.appendChild(make("td", "", money(RevShare.afterWithholding(item.result.payable, item.result.withheld))));
       }
       if (ownTerms) {
         row.appendChild(make("td", "terms", termsText(item.deal)));
@@ -1476,7 +1476,7 @@
         single ? cents2(single.gross) : "",
         single ? single.rate : "",
       );
-      line.push(result.onHold ? "Yes" : "No", percentCell(result.withholdingRate), cents2(result.withheld), cents2(result.paid));
+      line.push(result.onHold ? "Yes" : "No", percentCell(result.withholdingRate), cents2(result.withheld), cents2(RevShare.afterWithholding(result.payable, result.withheld)));
       rows.push(line);
     });
     saveCsv(rows, "partner-payouts.csv");

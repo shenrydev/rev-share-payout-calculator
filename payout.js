@@ -1069,7 +1069,7 @@
     });
     if (result.withholdingRate > 0) {
       lines.push({ kind: "withholding", amount: result.withheld === 0 ? 0 : -result.withheld, rate: result.withholdingRate });
-      lines.push({ kind: "paid", amount: result.paid });
+      lines.push({ kind: "paid", amount: afterWithholding(result.payable, result.withheld) });
     }
     lines.push({ kind: "carry", amount: result.carry });
 
@@ -1177,7 +1177,18 @@
     return { rows: rows, totals: totals, counts: counts, unnamed: { current: now.unnamed, previous: then.unnamed } };
   }
 
+  // What is paid after withholding, as shown: the amount due to the cent less
+  // the amount withheld to the cent. Shown amounts are each rounded, so the
+  // paid figure is taken from the other two, and the three always agree.
+  function afterWithholding(payable, withheld) {
+    var cents = function (value) {
+      return value < 0 ? -Math.round(-value * 100) : Math.round(value * 100);
+    };
+    return (cents(payable) - cents(withheld)) / 100;
+  }
+
   var api = {
+    afterWithholding: afterWithholding,
     validateDeal: validateDeal,
     settle: settle,
     calculate: calculate,

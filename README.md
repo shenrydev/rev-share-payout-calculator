@@ -270,7 +270,7 @@ Withholding is a percent held back from a payment. **This is arithmetic only. It
 - The rate is applied to what is paid now, after every other step: the guarantee, the cap, any balance brought in, and the threshold.
 - Nothing is withheld from an amount that is not paid. A payout held under the threshold or on hold is carried forward whole, and withholding applies in the period it is paid.
 - A held balance paid out this period is part of what is paid now, so it is withheld on as well.
-- **Paid now** stays the amount before withholding, on the page and in the download. **Withheld** and **Paid after withholding** are shown next to it. The two always add up to Paid now.
+- **Paid now** stays the amount before withholding, on the page and in the download. **Withheld** and **Paid after withholding** are shown next to it. Paid after withholding is Paid now to the cent, less Withheld to the cent, so the three amounts shown always agree.
 - The payout, the total payout, what you keep, and the effective rate are all before withholding. The withheld amount is not counted as yours.
 - The withheld amount is not rounded when it is worked out. It is rounded once, when it is shown or written.
 - When rows are added up, a partner whose rows give different rates is skipped and listed with "its rows have different withholding rates".

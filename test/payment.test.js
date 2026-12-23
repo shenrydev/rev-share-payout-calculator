@@ -201,3 +201,23 @@ test("a statement says when a hold stopped the payment", () => {
   assert.equal(statement(small).lines.find((line) => line.kind === "payable").onHold, false);
   assert.deepEqual(statement(small).terms.slice(-1), [{ name: "hold", value: true, fromFile: true }]);
 });
+
+// ---- Fix from the code review ----
+
+test("the amounts shown for withholding always add up to the cent", () => {
+  const { afterWithholding } = require("../payout.js");
+  const terms = { model: "flat", rate: 35, deductions: 0, guarantee: 0, cap: null, threshold: 0, withholding: 30 };
+  const shown = (value) => Math.round(value * 100);
+  let checked = 0;
+  for (let pennies = 10000; pennies < 110000; pennies += 7) {
+    const result = calculate(terms, pennies / 100, 0);
+    assert.equal(shown(result.withheld) + shown(afterWithholding(result.payable, result.withheld)), shown(result.payable), String(pennies));
+    checked++;
+  }
+  assert.ok(checked > 14000);
+  // The case from the review: 285.76 at 35% with 30% withheld.
+  const one = calculate(terms, 285.76, 0);
+  assert.equal(shown(one.payable), 10002);
+  assert.equal(shown(one.withheld), 3000);
+  assert.equal(afterWithholding(one.payable, one.withheld), 70.02);
+});

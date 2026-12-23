@@ -333,7 +333,7 @@ test("a hostile hold or withholding cell is never used, repeated, or written out
   assert.doesNotMatch(JSON.stringify(statement(good)), /YES|12\.5%/);
   // The download writes the hold as one of two fixed words and the rest as numbers.
   const app = read("app.js");
-  assert.match(app, /line\.push\(result\.onHold \? "Yes" : "No", percentCell\(result\.withholdingRate\), cents2\(result\.withheld\), cents2\(result\.paid\)\);/);
+  assert.match(app, /line\.push\(result\.onHold \? "Yes" : "No", percentCell\(result\.withholdingRate\), cents2\(result\.withheld\), cents2\(RevShare\.afterWithholding\(result\.payable, result\.withheld\)\)\);/);
   assert.equal(serialize([["Yes", 12.5, -0, 87.5]]), "Yes,12.5,0,87.5");
 });
 
