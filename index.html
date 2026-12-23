@@ -267,6 +267,31 @@
               <select id="col-balance"></select>
             </div>
           </div>
+          <h3 class="spaced">Holds and withholding</h3>
+          <p class="help">
+            A partner marked on hold is not paid this period. What would have been paid is
+            carried forward. Withholding is a percent held back from what is paid now. It is
+            shown on its own line. This is arithmetic only, not tax advice. The page does not
+            know what rate, if any, applies to a partner.
+          </p>
+          <div class="columns columns-terms">
+            <div class="field">
+              <label for="col-hold">Payment hold column</label>
+              <select id="col-hold"></select>
+              <p class="help">Yes or no in each cell. Blank means no.</p>
+            </div>
+            <div class="field">
+              <label for="col-withholding">Withholding column (%)</label>
+              <select id="col-withholding"></select>
+              <p class="help">A blank cell uses the default withholding.</p>
+            </div>
+            <div class="field">
+              <label for="withholding">Default withholding (%)</label>
+              <input id="withholding" type="text" inputmode="decimal" autocomplete="off" />
+              <p class="help">Held back from every payment unless the file says otherwise. Leave blank for none.</p>
+              <p class="error" id="withholding-error" role="alert" hidden></p>
+            </div>
+          </div>
           <h3 class="spaced">Currencies, refunds, and clawbacks, if the file has them</h3>
           <p class="help">
             Revenue below zero is a refund. It lowers the share, and a minimum guarantee does not
@@ -335,6 +360,14 @@
             <div>
               <dt>Balance to carry forward</dt>
               <dd id="batch-carry">$0</dd>
+            </div>
+            <div id="batch-withheld-box" hidden>
+              <dt>Withheld</dt>
+              <dd id="batch-withheld">$0</dd>
+            </div>
+            <div id="batch-net-box" hidden>
+              <dt>Paid after withholding</dt>
+              <dd id="batch-net">$0</dd>
             </div>
           </dl>
           <p id="batch-note" class="help"></p>
@@ -448,6 +481,7 @@
           <button type="button" id="statement-back" class="button">Back to all partners</button>
           <button type="button" id="statement-print" class="button">Print</button>
         </div>
+        <p id="statement-count" class="help statement-actions" role="status" hidden></p>
         <div id="statement-body"></div>
       </section>
 

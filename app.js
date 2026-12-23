@@ -16,10 +16,16 @@
     { name: "guarantee", id: "col-guarantee", label: "guarantee", patterns: [/guarantee/i] },
     { name: "cap", id: "col-cap", label: "cap", patterns: [/\bcap\b/i, /^max(imum)?(\s*payout)?$/i] },
     { name: "threshold", id: "col-threshold", label: "threshold", patterns: [/threshold/i, /^min(imum)?\s*payout$/i] },
+    { name: "withholding", id: "col-withholding", label: "withholding", patterns: [/^withholding(\s*rate)?\s*(%|\(%\)|percent|pct)?$/i] },
   ];
   // The optional column with each partner's held balance. It is not a term.
   var BALANCE_COLUMN = { name: "balance", id: "col-balance", patterns: [/carry/i, /balance/i] };
   var FILE_COLUMNS = TERM_COLUMNS.concat([BALANCE_COLUMN]);
+  // The optional column that marks a partner's payment as on hold. It is
+  // picked for you only when the header is plainly that. The payouts file
+  // from this page names its own column another way, so a hold is not read
+  // back and repeated by accident.
+  var HOLD_COLUMN = { name: "hold", id: "col-hold", patterns: [/^(on\s*)?hold$/i, /^hold\s*(payment|payout)$/i, /^(payment|payout)\s*hold$/i] };
   // The optional columns for an adjustment and a currency. Each is picked for
   // you only when the header is plainly that, so a payouts file from this page
   // does not have its own columns read back as new adjustments.
@@ -310,6 +316,7 @@
     batch: null,
     shown: PAGE,
     opener: null,
+    withholding: 0,
   };
 
   var readCurrent = dealForm(
@@ -822,7 +829,7 @@
     var revenueGuess = guess(file.headers, REVENUE_PATTERNS);
     fillSelect("col-partner", file.headers, partnerGuess === -1 ? 0 : partnerGuess);
     fillSelect("col-revenue", file.headers, revenueGuess === -1 ? file.headers.length - 1 : revenueGuess);
-    FILE_COLUMNS.concat([ADJUST_COLUMN, CURRENCY_COLUMN]).forEach(function (column) {
+    FILE_COLUMNS.concat([HOLD_COLUMN, ADJUST_COLUMN, CURRENCY_COLUMN]).forEach(function (column) {
       fillSelect(column.id, file.headers, guess(file.headers, column.patterns), "Not in the file");
     });
     byId("row-mode").value = "each";
@@ -968,6 +975,7 @@
 
   function status(result) {
     if (result.carry < 0) return "Not paid, negative balance carried";
+    if (result.onHold) return "Held, payment on hold";
     if (result.carry > 0) return "Held, under threshold";
     if (result.payable === 0) return "Nothing to pay";
     var text = "Pay";
@@ -976,6 +984,7 @@
     if (result.balance > 0) text += ", with the held balance";
     if (result.balance < 0) text += ", less the negative balance";
     if (result.clawback < 0 || result.adjust < 0) text += ", after a clawback";
+    if (result.withheld > 0) text += ", less withholding";
     return text;
   }
 
@@ -1004,6 +1013,7 @@
     if (deal.guarantee > 0) parts.push(money(deal.guarantee) + " guarantee");
     if (deal.cap !== null) parts.push(money(deal.cap) + " cap");
     if (deal.threshold > 0) parts.push(money(deal.threshold) + " threshold");
+    if (deal.withholding > 0) parts.push(percent(deal.withholding) + " withholding");
     return parts.join(", ");
   }
 
@@ -1020,11 +1030,23 @@
     return text.charAt(0).toUpperCase() + text.slice(1);
   }
 
+  // The default withholding rate typed on the page, or NaN when it is not
+  // usable. Blank means none.
+  function readWithholding() {
+    var rate = readNumber(byId("withholding"), 0);
+    var message = "";
+    if (isNaN(rate) || rate < 0 || rate > 100) message = "Enter a withholding rate between 0 and 100, or leave this blank for none.";
+    showError(byId("withholding-error"), message);
+    byId("withholding").setAttribute("aria-invalid", message ? "true" : "false");
+    return message ? NaN : rate;
+  }
+
   function renderBatch() {
     var file = state.file;
     state.batch = null;
     if (!file) return;
-    var stale = state.current === null;
+    var withholding = readWithholding();
+    var stale = state.current === null || isNaN(withholding);
     byId("batch").classList.toggle("stale", stale);
     byId("export").disabled = stale;
     byId("export-statements").disabled = stale;
@@ -1036,6 +1058,13 @@
     }).filter(function (column) {
       return column.index !== -1;
     });
+    var ownTermCount = fileColumns.length;
+    var holdColumn = Number(byId(HOLD_COLUMN.id).value);
+    if (holdColumn !== -1) fileColumns = fileColumns.concat([{ name: HOLD_COLUMN.name, index: holdColumn }]);
+    // The page's deal with the default withholding rate. A rate in the file
+    // takes its place for that partner.
+    var pageDeal = withholding > 0 ? Object.assign({}, state.current, { withholding: withholding }) : state.current;
+    state.withholding = withholding;
     var columns = {
       partner: Number(byId("col-partner").value),
       revenue: Number(byId("col-revenue").value),
@@ -1044,7 +1073,7 @@
       terms: fileColumns,
     };
     var ownBalance = Number(byId(BALANCE_COLUMN.id).value) !== -1;
-    var ownTerms = fileColumns.length > (ownBalance ? 1 : 0);
+    var ownTerms = ownTermCount > (ownBalance ? 1 : 0);
     var ownCurrency = columns.currency !== -1;
     var rows = fileRows(file, columns);
     var combine = byId("row-mode").value === "combine";
@@ -1068,7 +1097,7 @@
     var rates = readRates(hasCurrency ? RevShare.currencyCodes(previousRows ? rows.concat(previousRows) : rows, reporting) : []);
     var options = { combine: combine, rates: rates, reporting: reporting };
 
-    var batch = RevShare.batch(state.current, rows, options);
+    var batch = RevShare.batch(pageDeal, rows, options);
     // The proposed deal is applied to every partner as it is on the page.
     var proposed = null;
     if (state.proposed) {
@@ -1088,6 +1117,12 @@
     byId("batch-keep").textContent = money(totals.keep);
     byId("batch-paid").textContent = money(totals.payable);
     byId("batch-carry").textContent = money(totals.carry);
+    var payment = batch.payment;
+    var showWithholding = payment.rated > 0;
+    byId("batch-withheld").textContent = money(payment.withheld);
+    byId("batch-net").textContent = money(payment.paid);
+    byId("batch-withheld-box").hidden = !showWithholding;
+    byId("batch-net-box").hidden = !showWithholding;
 
     var notes = [];
     if (batch.combined) {
@@ -1107,8 +1142,15 @@
     if (totals.owedIn < 0) {
       notes.push(money(totals.owedIn) + " of negative balance came in from earlier months.");
     }
-    if (totals.heldPartners > 0) {
-      notes.push(money(totals.carry) + " is carried forward for " + plural(totals.heldPartners, "partner") + " under the payout threshold, so " + money(totals.payable) + " is paid now.");
+    var underThreshold = totals.heldPartners - payment.holdPartners;
+    if (underThreshold > 0) {
+      notes.push(money(totals.carry - payment.onHold) + " is carried forward for " + plural(underThreshold, "partner") + " under the payout threshold, so " + money(totals.payable) + " is paid now.");
+    }
+    if (payment.holdPartners > 0) {
+      notes.push(plural(payment.holdPartners, "partner") + (payment.holdPartners === 1 ? " is" : " are") + " on hold in the file. Nothing is paid there, and " + money(payment.onHold) + " is carried forward.");
+    }
+    if (showWithholding) {
+      notes.push("Withholding holds back " + money(payment.withheld) + " from " + plural(payment.withheldPartners, "partner") + ", so " + money(payment.paid) + " is paid after withholding. This is arithmetic only, not tax advice.");
     }
     if (totals.clawbackPartners > 0) {
       notes.push("Refunds and clawbacks took " + money(-totals.clawbacks) + " off the payout of " + plural(totals.clawbackPartners, "partner") + ".");
@@ -1149,11 +1191,12 @@
     head.textContent = "";
     var titles = ["Partner", "Gross revenue", "Payout", "Effective rate", "Status"];
     var showClawbacks = columns.adjust !== -1 || totals.clawbackPartners > 0;
-    var showBalance = ownBalance || totals.owedPartners > 0;
+    var showBalance = ownBalance || totals.owedPartners > 0 || payment.holdPartners > 0;
     if (ownCurrency) titles.splice(1, 0, "Revenue as it came in");
     if (combine) titles.splice(1, 0, "Rows added up");
     if (showClawbacks) titles.push("Clawbacks and adjustments");
     if (showBalance) titles.push("Held balance in", "Paid now", "Carry forward");
+    if (showWithholding) titles.push("Withheld", "Paid after withholding");
     if (ownTerms) titles.push("Terms", "Terms from the file");
     if (proposed) titles.push("Proposed payout", "Change");
     titles.push("Statement");
@@ -1177,6 +1220,10 @@
         row.appendChild(make("td", "", money(item.result.balance)));
         row.appendChild(make("td", "", money(item.result.payable)));
         row.appendChild(make("td", "", money(item.result.carry)));
+      }
+      if (showWithholding) {
+        row.appendChild(make("td", "", money(item.result.withheld)));
+        row.appendChild(make("td", "", money(item.result.paid)));
       }
       if (ownTerms) {
         row.appendChild(make("td", "terms", termsText(item.deal)));
@@ -1203,7 +1250,7 @@
     byId("more").hidden = left <= 0;
     byId("more").textContent = "Show " + Math.min(PAGE, left) + " more partners (" + count.format(left) + " left)";
 
-    renderPeriods(batch, previousRows, options);
+    renderPeriods(batch, previousRows, options, pageDeal);
   }
 
   var PERIOD_STATUS = { both: "In both", new: "New", dropped: "Dropped out" };
@@ -1215,7 +1262,7 @@
 
   // The comparison with last period. previousRows is last period's file as
   // rows to work out, or null when its payout column is used as it is.
-  function renderPeriods(batch, previousRows, options) {
+  function renderPeriods(batch, previousRows, options, pageDeal) {
     var previous = state.previous;
     state.periods = null;
     byId("previous").hidden = !previous;
@@ -1226,7 +1273,7 @@
     var skipped = 0;
     var notes = [];
     if (previousRows) {
-      var worked = RevShare.batch(state.current, previousRows, options);
+      var worked = RevShare.batch(pageDeal, previousRows, options);
       entries = worked.rows.map(function (item) {
         return { partner: item.partner, gross: item.result.gross, payout: item.result.payout };
       });
@@ -1385,6 +1432,7 @@
     if (proposed) header.push("Proposed payout", "Change");
     // Newer columns go last, so the ones before them stay where they were.
     header.push("Refunds", "Clawback from refunds", "Adjustment applied", "Original currency", "Original gross revenue", "Rate used");
+    header.push("Payment on hold", "Withholding %", "Withheld", "Paid after withholding");
     var rows = [header];
     state.batch.current.rows.forEach(function (item, index) {
       var result = item.result;
@@ -1425,6 +1473,7 @@
         single ? cents2(single.gross) : "",
         single ? single.rate : "",
       );
+      line.push(result.onHold ? "Yes" : "No", percentCell(result.withholdingRate), cents2(result.withheld), cents2(result.paid));
       rows.push(line);
     });
     saveCsv(rows, "partner-payouts.csv");
@@ -1440,6 +1489,8 @@
     cap: "Cap",
     threshold: "Payout threshold",
     balance: "Held balance brought in",
+    withholding: "Withholding",
+    hold: "Payment hold",
   };
 
   // One statement as rows of words and numbers, for the page and the download.
@@ -1498,11 +1549,17 @@
         if (line.amount > 0) detail = "Owed from earlier periods";
         if (line.amount < 0) detail = "Left by a clawback in an earlier period";
       } else if (line.kind === "payable") {
-        label = "Paid now";
-        if (line.isOwed) detail = "The total of " + money(line.total) + " is below zero, so nothing is paid";
+        label = item.result.withholdingRate > 0 ? "Due now, before withholding" : "Paid now";
+        if (line.onHold) detail = "The payment is on hold in the file, so " + money(line.total) + " is carried forward";
+        else if (line.isOwed) detail = "The total of " + money(line.total) + " is below zero, so nothing is paid";
         else if (line.isHeld) detail = money(line.total) + " is under the " + money(line.threshold) + " payout threshold, so it is held";
         else if (item.result.balance > 0) detail = "The payout plus the held balance";
         else if (item.result.balance < 0) detail = "The payout less the negative balance";
+      } else if (line.kind === "withholding") {
+        label = "Withholding";
+        detail = percent(line.rate) + " of the amount due now, held back. Arithmetic only, not tax advice";
+      } else if (line.kind === "paid") {
+        label = "Paid now, after withholding";
       } else if (line.kind === "carry") {
         label = "Balance carried forward";
         if (line.amount < 0) detail = "A negative balance. It comes off later payouts";
@@ -1512,7 +1569,8 @@
     var terms = parts.terms.map(function (term) {
       var value;
       if (term.name === "tiers") value = tiersText(term).replace(/^Tiers /, "");
-      else if (term.name === "rate" || term.name === "deductions") value = percent(term.value);
+      else if (term.name === "rate" || term.name === "deductions" || term.name === "withholding") value = percent(term.value);
+      else if (term.name === "hold") value = "On hold";
       else if (term.value !== null && term.value < 0) value = "Negative balance of " + money(-term.value);
       else value = term.value === null || term.value === 0 ? "None" : money(term.value);
       var source = term.fromFile ? "From the file" : "From the page";
@@ -1540,15 +1598,13 @@
     return wrap;
   }
 
-  // Shows the statement in place of the rest of the page. opener is the
-  // button that asked for it, so focus can go back there.
-  function openStatement(item, opener) {
-    if (!state.batch) return;
+  // One partner's statement as nodes: the name, the note, the lines, and the
+  // terms. Built node by node, like everything else on the page.
+  function statementSheet(item) {
     var text = statementText(item);
-    var body = byId("statement-body");
-    body.textContent = "";
-    body.appendChild(make("p", "statement-name", String(item.partner || "").trim() || "No name"));
-    body.appendChild(make("p", "statement-note", STATEMENT_NOTE));
+    var sheet = make("div", "statement-sheet");
+    sheet.appendChild(make("p", "statement-name", String(item.partner || "").trim() || "No name"));
+    sheet.appendChild(make("p", "statement-note", STATEMENT_NOTE));
 
     var lines = make("table");
     lines.appendChild(make("caption", "", "Payout for this period"));
@@ -1565,7 +1621,7 @@
       lineRows.appendChild(row);
     });
     lines.appendChild(lineRows);
-    body.appendChild(wrapTable(lines));
+    sheet.appendChild(wrapTable(lines));
 
     var terms = make("table");
     terms.appendChild(make("caption", "", "Terms used"));
@@ -1581,13 +1637,32 @@
       termRows.appendChild(row);
     });
     terms.appendChild(termRows);
-    body.appendChild(wrapTable(terms));
+    sheet.appendChild(wrapTable(terms));
+    return sheet;
+  }
 
+  // Shows statements in place of the rest of the page. items holds one
+  // partner, or every partner for printing them all. opener is the button
+  // that asked, so focus can go back there.
+  function showStatements(items, title, note, opener) {
+    var body = byId("statement-body");
+    body.textContent = "";
+    items.forEach(function (item) {
+      body.appendChild(statementSheet(item));
+    });
+    byId("statement-title").textContent = title;
+    byId("statement-count").textContent = note;
+    byId("statement-count").hidden = note === "";
     state.opener = opener;
     document.body.classList.add("statement-open");
     byId("statement").hidden = false;
     byId("statement-title").focus();
     window.scrollTo(0, 0);
+  }
+
+  function openStatement(item, opener) {
+    if (!state.batch) return;
+    showStatements([item], "Partner statement", "", opener);
   }
 
   function closeStatement() {
@@ -1682,7 +1757,7 @@
   });
   ["col-partner", "col-revenue", "row-mode", "prev-partner", "prev-revenue", "prev-payout"]
     .concat(
-      FILE_COLUMNS.concat([ADJUST_COLUMN, CURRENCY_COLUMN]).map(function (column) {
+      FILE_COLUMNS.concat([HOLD_COLUMN, ADJUST_COLUMN, CURRENCY_COLUMN]).map(function (column) {
         return column.id;
       }),
     )
@@ -1698,6 +1773,10 @@
   });
   byId("export").addEventListener("click", exportBatch);
   byId("export-statements").addEventListener("click", exportStatements);
+  byId("withholding").addEventListener("input", function () {
+    state.shown = PAGE;
+    renderBatch();
+  });
   byId("statement-back").addEventListener("click", closeStatement);
   byId("statement-print").addEventListener("click", function () {
     window.print();

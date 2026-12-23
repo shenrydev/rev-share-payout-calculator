@@ -35,13 +35,18 @@ const columns = {
   balance: "Held Balance",
 };
 
-// Reads a file the way the page does once its columns are picked.
-function rowsOf(text) {
+// The two columns for holds and withholding, which the page also picks.
+const paymentColumns = { withholding: "Withholding %", hold: "Hold" };
+
+// Reads a file the way the page does once its columns are picked. Without
+// extra, the hold and withholding columns are left as "Not in the file".
+function rowsOf(text, extra) {
   const file = parse(text);
   const at = (name) => file.headers.indexOf(name);
+  const picked = Object.assign({}, columns, extra);
   return file.rows.map((row) => {
     const terms = {};
-    for (const name of Object.keys(columns)) if (at(columns[name]) !== -1) terms[name] = row[at(columns[name])];
+    for (const name of Object.keys(picked)) if (at(picked[name]) !== -1) terms[name] = row[at(picked[name])];
     const item = { partner: row[at("Partner")], gross: parseAmount(row[at("Gross Revenue")]), terms };
     if (at("Currency") !== -1) item.currency = row[at("Currency")];
     if (at("Adjustment") !== -1) item.adjust = row[at("Adjustment")].trim() === "" ? 0 : parseAmount(row[at("Adjustment")]);
@@ -134,8 +139,9 @@ test("the sample file has a partner split over two rows that is only paid once t
   assert.deepEqual(added.combined, { rows: 21, partners: 20 });
 });
 
-// The numbers the README gives for the sample file, with the example rates typed in.
-test("the sample file gives the totals the README states", () => {
+// The sample file with its hold and withholding columns set to "Not in the
+// file" gives the totals it gave before those columns were added.
+test("the sample file gives its earlier totals when the hold and withholding columns are not picked", () => {
   const each = batch(pageDeal, rowsOf(sample), typed);
   assert.deepEqual(rounded(each.totals), {
     gross: 337216.5,
@@ -176,6 +182,64 @@ test("the sample file gives the totals the README states", () => {
   assert.equal(added.skipped, 2);
   assert.equal(added.skippedRows, 2);
   assert.deepEqual(added.combined, { rows: 21, partners: 20 });
+  assert.deepEqual(rounded(each.payment), { onHold: 0, holdPartners: 0, withheld: 0, withheldPartners: 0, paid: 99200.84, rated: 0 });
+});
+
+// The numbers the README gives for the sample file, with the example rates
+// typed in and every column picked the way the page picks it.
+test("the sample file gives the totals the README states", () => {
+  const rows = rowsOf(sample, paymentColumns);
+  const each = batch(pageDeal, rows, typed);
+  assert.deepEqual(rounded(each.totals), {
+    gross: 337216.5,
+    net: 320634.97,
+    payout: 99971.29,
+    balance: 30.5,
+    payable: 98932.94,
+    held: 1256.85,
+    carry: 1268.85,
+    keep: 220663.68,
+    partners: 19,
+    heldPartners: 5,
+    clawbacks: -700,
+    clawbackPartners: 1,
+    owedIn: 0,
+    owed: -200,
+    owedPartners: 1,
+  });
+  assert.deepEqual(rounded(each.payment), { onHold: 267.9, holdPartners: 1, withheld: 343.14, withheldPartners: 1, paid: 98589.8, rated: 1 });
+  assert.equal(each.skipped, 2);
+  const added = batch(pageDeal, rows, Object.assign({ combine: true }, typed));
+  assert.equal(cents(added.totals.payable), 98989.94);
+  assert.equal(cents(added.totals.carry), 1211.85);
+  assert.equal(added.totals.heldPartners, 3);
+  assert.equal(added.totals.partners, 18);
+  assert.deepEqual(rounded(added.payment), { onHold: 267.9, holdPartners: 1, withheld: 343.14, withheldPartners: 1, paid: 98646.8, rated: 1 });
+  assert.deepEqual(added.combined, { rows: 21, partners: 20 });
+  // Before any rate is typed.
+  const none = batch(pageDeal, rows, { rates: {}, reporting: "USD" });
+  assert.equal(cents(none.totals.payable), 96233.99);
+  // No payout moves. Only what is paid now, held, and carried does.
+  const old = batch(pageDeal, rowsOf(sample), typed);
+  assert.deepEqual(each.rows.map((row) => row.result.payout), old.rows.map((row) => row.result.payout));
+  assert.equal(cents(old.totals.payable - each.totals.payable), 267.9);
+});
+
+test("the sample file has a partner on hold and a partner with withholding", () => {
+  const now = batch(pageDeal, rowsOf(sample, paymentColumns), typed);
+  const redfern = now.rows.find((item) => item.partner === "Redfern Home Guides");
+  assert.equal(redfern.hold, true);
+  assert.deepEqual([redfern.result.onHold, cents(redfern.result.payout), redfern.result.payable, cents(redfern.result.carry)], [true, 267.9, 0, 267.9]);
+  const summit = now.rows.find((item) => item.partner === "Summit Row Coupons");
+  assert.deepEqual(summit.fromFile, ["withholding"]);
+  assert.deepEqual([cents(summit.result.payable), summit.result.withholdingRate, cents(summit.result.withheld), cents(summit.result.paid)], [3431.4, 10, 343.14, 3088.26]);
+  assert.deepEqual(
+    statement(summit).lines.slice(-4).map((line) => [line.kind, cents(line.amount)]),
+    [["payable", 3431.4], ["withholding", -343.14], ["paid", 3088.26], ["carry", 0]],
+  );
+  // The example in the README with a default of 10% typed on the page.
+  const typedDefault = batch(Object.assign({}, pageDeal, { withholding: 10 }), rowsOf(sample, paymentColumns), typed);
+  assert.deepEqual(rounded(typedDefault.payment), { onHold: 267.9, holdPartners: 1, withheld: 9893.29, withheldPartners: 12, paid: 89039.65, rated: 19 });
 });
 
 test("until a rate is typed, the sample's two partners in other currencies are skipped and say why", () => {
