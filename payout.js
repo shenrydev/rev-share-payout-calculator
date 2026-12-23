@@ -13,6 +13,10 @@
 //      if it reaches the payout threshold. Hold it if it is under the
 //      threshold. Pay nothing and carry it as a negative balance if it is
 //      below zero.
+//   7. A partner marked on hold in the file is not paid. What would have been
+//      paid is carried forward.
+//   8. Withholding, if there is a rate, is a percent of what is paid now. It
+//      is held back from the payment. This is arithmetic only.
 //
 // Money is never rounded on the way. Every step works on the full number and
 // the page rounds once, when it shows or writes an amount.
@@ -42,6 +46,8 @@
   //   guarantee: the least the partner is paid in a period. 0 for none.
   //   cap: the most the partner is paid in a period. null for none.
   //   threshold: payouts under this are held, not paid. 0 for none.
+  //   withholding: optional. Percent of what is paid now that is held back.
+  //                Left out means none.
   //
   // Returns { ok, errors }. errors maps a field name to a message.
   function validateDeal(deal) {
@@ -62,6 +68,7 @@
     percent("deductions", "Deductions");
     money("guarantee", "The minimum guarantee");
     money("threshold", "The payout threshold");
+    if (deal.withholding !== undefined) percent("withholding", "Withholding");
     if (deal.cap !== null) {
       money("cap", "The cap");
       if (!errors.cap && !errors.guarantee && deal.cap < deal.guarantee) {
@@ -179,6 +186,8 @@
   //            a negative gross is all refunds and a positive one has none.
   //   adjust: an amount added to the payout after the guarantee and before
   //           the cap. A negative one is a clawback.
+  //   hold: true when the partner's payment is on hold. Nothing is paid, and
+  //         what would have been paid is carried forward as a held balance.
   // The order, and how a clawback meets each rule:
   //   The share is worked out on net revenue after refunds.
   //   The guarantee looks at the share on revenue before refunds. What
@@ -186,6 +195,10 @@
   //   guarantee, and so does a negative adjustment. A guarantee never
   //   swallows a clawback.
   //   The cap comes last and only ever lowers a payout.
+  //   A hold and withholding come after everything else. A hold stops a
+  //   payment that would have been made. Withholding is deal.withholding
+  //   percent of what is paid now. A balance that is held is carried whole
+  //   and meets withholding in the period it is paid.
   // Returns:
   //   gross, deducted, net: the revenue before and after deductions
   //   sales, refunds: gross split into revenue before refunds and refunds
@@ -209,6 +222,10 @@
   //   adjustment: "guarantee", "cap", or "" for which rule changed the
   //               payout. "cap" when both did.
   //   bands: the tier breakdown
+  //   onHold: true when a hold stopped a payment
+  //   withholdingRate: the withholding percent used. 0 for none.
+  //   withheld: what withholding holds back from payable. Zero or more.
+  //   paid: payable minus withheld, what reaches the partner now
   function calculate(deal, gross, balance, extra) {
     var refunds = extra && isNumber(extra.refunds) ? Math.min(0, extra.refunds) : Math.min(0, gross);
     var adjust = extra && isNumber(extra.adjust) ? extra.adjust : 0;
@@ -234,6 +251,10 @@
     }
     var before = isNumber(balance) ? balance : 0;
     var settled = settle(payout, deal.threshold, before);
+    var onHold = Boolean(extra && extra.hold) && settled.payable > 0;
+    if (onHold) settled = { payable: 0, held: Math.max(0, Math.min(payout, settled.total)), carry: settled.total };
+    var withholdingRate = isNumber(deal.withholding) ? deal.withholding : 0;
+    var withheld = (settled.payable * withholdingRate) / 100;
     return {
       gross: gross,
       deducted: deducted,
@@ -255,6 +276,10 @@
       effectiveRate: gross > 0 ? (payout / gross) * 100 : 0,
       adjustment: adjustment,
       bands: shared.bands,
+      onHold: onHold,
+      withholdingRate: withholdingRate,
+      withheld: withheld,
+      paid: settled.payable - withheld,
     };
   }
 
@@ -424,6 +449,7 @@
     { name: "guarantee", label: "minimum guarantee", plural: "minimum guarantees", percent: false },
     { name: "cap", label: "cap", plural: "caps", percent: false },
     { name: "threshold", label: "payout threshold", plural: "payout thresholds", percent: false },
+    { name: "withholding", label: "withholding rate", plural: "withholding rates", percent: true },
   ];
 
   // Reads one cell of terms. Returns { blank, value, error }.
@@ -446,6 +472,21 @@
   // The balance may be below zero: a negative balance carried from a clawback.
   var ROW_BALANCE = { name: "balance", label: "held balance", plural: "held balances", percent: false, signed: true };
   var MAX_TIERS_TEXT = 400;
+
+  // A hold mark says a partner's payment is on hold this period.
+  var ROW_HOLD = { name: "hold", plural: "hold marks" };
+  var HOLD_YES = ["yes", "y", "true", "1", "hold", "on hold"];
+  var HOLD_NO = ["no", "n", "false", "0"];
+
+  // Reads a hold cell. Returns { blank }, { value } as true or false, or
+  // { error }. The error never repeats what the cell held.
+  function readHold(cell) {
+    var text = cell === null || cell === undefined ? "" : String(cell).trim().toLowerCase();
+    if (text === "") return { blank: true };
+    if (HOLD_YES.indexOf(text) !== -1) return { value: true };
+    if (HOLD_NO.indexOf(text) !== -1) return { value: false };
+    return { error: "the hold mark is not yes or no" };
+  }
 
   // Reads tiers written as text in one cell of a partner file:
   //   20% to 10000; 30% to 50000; 40% above
@@ -523,13 +564,14 @@
 
   // Builds the deal for one partner from the deal on the page and the terms in
   // that partner's row of the file.
-  // terms: { rate, tiers, deductions, guarantee, cap, threshold, balance } as
-  // text from the file. A blank or missing term uses the page deal. A row with
+  // terms: { rate, tiers, deductions, guarantee, cap, threshold, withholding,
+  // balance, hold } as text from the file. A blank or missing term uses the page deal. A row with
   // its own rate is paid that flat rate, not the page's tiers. A row with its
   // own tiers is paid those tiers, not the page's rate or tiers. A row with
   // both is refused. balance is the partner's balance from earlier periods,
-  // held or negative. Blank means none.
-  // Returns { deal, balance, balanceFromFile, fromFile, errors }. fromFile
+  // held or negative. Blank means none. hold is yes or no, and blank means
+  // no. See readHold.
+  // Returns { deal, balance, balanceFromFile, hold, fromFile, errors }. fromFile
   // names the terms that came from the file. balanceFromFile says whether the
   // balance did. deal is null when errors is not empty.
   function rowDeal(page, terms) {
@@ -538,7 +580,11 @@
     var deal = page;
     var balance = 0;
     var balanceFromFile = false;
+    var hold = false;
     if (terms) {
+      var mark = readHold(terms.hold);
+      if (mark.error) errors.push(mark.error);
+      else if (mark.value) hold = true;
       var held = readTerm(terms.balance, ROW_BALANCE);
       if (held.error) errors.push(held.error);
       else if (!held.blank) {
@@ -574,7 +620,7 @@
     if (errors.length === 0 && deal.cap !== null && deal.cap < deal.guarantee) {
       errors.push("the cap is lower than the minimum guarantee");
     }
-    return { deal: errors.length ? null : deal, balance: balance, balanceFromFile: balanceFromFile, fromFile: fromFile, errors: errors };
+    return { deal: errors.length ? null : deal, balance: balance, balanceFromFile: balanceFromFile, hold: hold, fromFile: fromFile, errors: errors };
   }
 
   // Revenue below zero is a refund, so it is usable.
@@ -661,7 +707,14 @@
 
   // Everything a row can say about a partner's terms, in the order the
   // reasons are listed when rows disagree.
-  var GROUP_TERMS = [ROW_TERMS[0], { name: "tiers", plural: "tiers" }].concat(ROW_TERMS.slice(1), [ROW_BALANCE]);
+  var GROUP_TERMS = [ROW_TERMS[0], { name: "tiers", plural: "tiers" }].concat(ROW_TERMS.slice(1), [ROW_BALANCE, ROW_HOLD]);
+
+  // Reads one cell for groupRows, whatever kind of term it is.
+  function readGroupTerm(cell, term) {
+    if (term.name === "tiers") return parseTiers(cell);
+    if (term.name === "hold") return readHold(cell);
+    return readTerm(cell, term);
+  }
 
   // Adds up the rows of each partner, for files with one row per product or
   // per invoice. Rows belong to the same partner when their names match,
@@ -706,7 +759,7 @@
       if (!row.terms) return;
       GROUP_TERMS.forEach(function (term) {
         var cell = row.terms[term.name];
-        var read = term.name === "tiers" ? parseTiers(cell) : readTerm(cell, term);
+        var read = readGroupTerm(cell, term);
         if (read.blank) return;
         if (read.error) {
           if (group.errors.indexOf(read.error) === -1) group.errors.push(read.error);
@@ -762,10 +815,11 @@
   // whose terms are not usable, is skipped, counted, and listed in problems
   // with the reason. When rows are added up, a partner is skipped whole, and
   // so is one whose rows carry different terms.
-  // Returns { rows, skipped, skippedRows, problems, totals, repeated,
-  // combined }.
-  // rows: [{ partner, result, deal, fromFile, balanceFromFile, index, count,
-  //   currencies }]. index is the partner's first row, counted from 0. count
+  // Returns { rows, skipped, skippedRows, problems, totals, payment,
+  // repeated, combined }.
+  // rows: [{ partner, result, deal, fromFile, balanceFromFile, hold, index,
+  //   count, currencies }]. hold is true when the file marks the partner on
+  //   hold. index is the partner's first row, counted from 0. count
   //   is how many rows were added up, 1 when rows are not added up.
   //   currencies is what the partner had in each currency. See addMoney.
   // problems: [{ index, partner, reason }], with count as well when rows are
@@ -781,6 +835,12 @@
   //   owedPartners counts the partners with one.
   //   clawbacks is what refunds and negative adjustments took off payouts, as
   //   a negative amount. clawbackPartners counts the partners with any.
+  // payment adds up the last two steps:
+  //   onHold is what holds stopped from being paid and holdPartners counts
+  //   the partners. It is part of totals.carry.
+  //   withheld is what withholding holds back and withheldPartners counts
+  //   the partners. paid is totals.payable minus withheld. rated counts the
+  //   partners with a withholding rate above zero, paid or not.
   function batch(deal, rows, options) {
     var combine = Boolean(options && options.combine);
     var totals = {
@@ -800,6 +860,7 @@
       owed: 0,
       owedPartners: 0,
     };
+    var payment = { onHold: 0, holdPartners: 0, withheld: 0, withheldPartners: 0, paid: 0, rated: 0 };
     var out = [];
     var problems = [];
     var skippedRows = 0;
@@ -850,13 +911,14 @@
         currencies = [];
         addMoney(currencies, row);
       }
-      var result = calculate(own.deal, row.gross, own.balance, { refunds: combine ? row.refunds : Math.min(0, row.gross), adjust: row.adjust });
+      var result = calculate(own.deal, row.gross, own.balance, { refunds: combine ? row.refunds : Math.min(0, row.gross), adjust: row.adjust, hold: own.hold });
       out.push({
         partner: row.partner,
         result: result,
         deal: own.deal,
         fromFile: own.fromFile,
         balanceFromFile: own.balanceFromFile,
+        hold: own.hold,
         index: index,
         count: count,
         currencies: currencies,
@@ -882,6 +944,16 @@
         totals.clawbacks += taken;
         totals.clawbackPartners++;
       }
+      if (result.onHold) {
+        payment.onHold += result.carry;
+        payment.holdPartners++;
+      }
+      if (result.withholdingRate > 0) payment.rated++;
+      if (result.withheld > 0) {
+        payment.withheld += result.withheld;
+        payment.withheldPartners++;
+      }
+      payment.paid += result.paid;
     });
     return {
       rows: out,
@@ -889,6 +961,7 @@
       skippedRows: skippedRows,
       problems: problems,
       totals: totals,
+      payment: payment,
       repeated: repeated,
       combined: combine ? { rows: rows.length, partners: items.length } : null,
     };
@@ -924,11 +997,17 @@
   //           adjustment, and the cap lines add up to it.
   //   "balance": the balance brought in. Negative for a negative balance.
   //   "payable": what is paid now. Carries total, threshold, isHeld, and
-  //           isOwed, which is true when the total is below zero.
+  //           isOwed, which is true when the total is below zero. onHold is
+  //           true when a hold stopped the payment.
+  //   "withholding" and "paid": only there when there is a withholding rate.
+  //           What is held back from the amount paid now, as a negative
+  //           amount with its rate, and what is left after it.
   //   "carry": the balance carried forward. Negative for a negative balance.
   // terms: [{ name, value, fromFile }] for the share ("rate", or "tiers" with
   //   tiers and tierMode in place of value), "deductions", "guarantee", "cap"
-  //   (value null for none), "threshold", and "balance".
+  //   (value null for none), "threshold", and "balance". Then "withholding",
+  //   only when there is a rate or the file set one, and "hold", only when
+  //   the file marks the partner on hold.
   function statement(row) {
     var result = row.result;
     var deal = row.deal;
@@ -986,7 +1065,12 @@
       threshold: deal.threshold,
       isHeld: result.carry > 0,
       isOwed: result.carry < 0,
+      onHold: Boolean(result.onHold),
     });
+    if (result.withholdingRate > 0) {
+      lines.push({ kind: "withholding", amount: result.withheld === 0 ? 0 : -result.withheld, rate: result.withholdingRate });
+      lines.push({ kind: "paid", amount: result.paid });
+    }
     lines.push({ kind: "carry", amount: result.carry });
 
     var terms = [
@@ -999,6 +1083,10 @@
       { name: "threshold", value: deal.threshold, fromFile: fromFile("threshold") },
       { name: "balance", value: result.balance, fromFile: Boolean(row.balanceFromFile) },
     ];
+    if (result.withholdingRate > 0 || fromFile("withholding")) {
+      terms.push({ name: "withholding", value: result.withholdingRate, fromFile: fromFile("withholding") });
+    }
+    if (row.hold) terms.push({ name: "hold", value: true, fromFile: true });
     return { lines: lines, terms: terms };
   }
 
@@ -1097,6 +1185,7 @@
     sensitivity: sensitivity,
     rowDeal: rowDeal,
     parseTiers: parseTiers,
+    readHold: readHold,
     formatTiers: formatTiers,
     batch: batch,
     groupRows: groupRows,
