@@ -700,6 +700,13 @@ td:first-child {
   white-space: nowrap;
 }
 
+/* With every statement laid out, a line and some room sit between partners. */
+.statement-sheet + .statement-sheet {
+  margin-top: 2.5rem;
+  padding-top: 2rem;
+  border-top: 1px solid var(--border);
+}
+
 /* Printing with a statement open prints the statement alone, dark on white,
    with no buttons. */
 @media print {
@@ -727,6 +734,21 @@ td:first-child {
 
   .statement-open .table-wrap {
     overflow: visible;
+  }
+
+  /* Every statement in one print: each partner starts a new page, and a
+     line of a statement is not cut in two. */
+  .statement-open .statement-sheet + .statement-sheet {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+    break-before: page;
+    page-break-before: always;
+  }
+
+  .statement-open .statement-sheet tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
 

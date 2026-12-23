@@ -8,6 +8,8 @@
   var MAX_ROWS = 50000;
   var PAGE = 100;
   var MAX_PROBLEMS = 20;
+  // Printing every statement lays out this many partners at most.
+  var MAX_PRINT = 500;
   // The optional columns that give one partner its own terms.
   var TERM_COLUMNS = [
     { name: "rate", id: "col-rate", label: "share rate", patterns: [/^(rev(enue)?\s*)?(share|commission)(\s*rate)?\s*(%|\(%\)|percent|pct)?$/i, /share\s*rate|rev(enue)?\s*share|commission/i] },
@@ -1051,6 +1053,7 @@
     byId("export").disabled = stale;
     byId("export-statements").disabled = stale;
     byId("export-periods").disabled = stale;
+    byId("print-all").disabled = stale;
     if (stale) return;
 
     var fileColumns = FILE_COLUMNS.map(function (column) {
@@ -1665,6 +1668,22 @@
     showStatements([item], "Partner statement", "", opener);
   }
 
+  // Lays out every partner's statement, one after the other, and opens the
+  // print dialog. The stylesheet starts each partner on a new page. Nothing
+  // leaves the page: no new window and no file.
+  function printAll() {
+    if (!state.batch) return;
+    var all = state.batch.current.rows;
+    if (all.length === 0) return;
+    var items = all.slice(0, MAX_PRINT);
+    var note = plural(items.length, "statement") + ", each on its own page when printed.";
+    if (all.length > items.length) {
+      note = "The first " + count.format(items.length) + " of " + count.format(all.length) + " statements are laid out, each on its own page when printed. The statements download has them all.";
+    }
+    showStatements(items, "All partner statements", note, byId("print-all"));
+    window.print();
+  }
+
   function closeStatement() {
     if (byId("statement").hidden) return;
     byId("statement").hidden = true;
@@ -1773,6 +1792,7 @@
   });
   byId("export").addEventListener("click", exportBatch);
   byId("export-statements").addEventListener("click", exportStatements);
+  byId("print-all").addEventListener("click", printAll);
   byId("withholding").addEventListener("input", function () {
     state.shown = PAGE;
     renderBatch();
