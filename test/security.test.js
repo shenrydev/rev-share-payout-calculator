@@ -313,6 +313,81 @@ test("a negative amount in a download is a plain number, not a formula", () => {
   assert.equal(serialize([[-200, -0.5, "-200"]]), "-200,-0.5,'-200");
 });
 
+test("a hostile hold or withholding cell is never used, repeated, or written out", () => {
+  const { serialize } = require("../csv.js");
+  const { batch, readHold, statement } = require("../payout.js");
+  const deal = { model: "flat", rate: 30, deductions: 0, guarantee: 0, cap: null, threshold: 0, withholding: 10 };
+  const hostile = ['=HYPERLINK("x")', "+1+1", "-2+3", "@SUM(A1)", "<script>alert(1)</script>", "yes<b>", "yes\n=1+1", "__proto__", "constructor", "10%; =1+1"];
+  for (const cell of hostile) assert.deepEqual(readHold(cell), { error: "the hold mark is not yes or no" });
+  for (const name of ["hold", "withholding"]) {
+    const result = batch(deal, hostile.map((cell) => ({ partner: "P", gross: 100, terms: { [name]: cell } })));
+    assert.equal(result.rows.length, 0);
+    assert.equal(result.problems.length, hostile.length);
+    for (const problem of result.problems) assert.doesNotMatch(problem.reason, /[=+@<>()_;]|script|HYPERLINK|SUM|proto|constructor/);
+    assert.deepEqual(result.payment, { onHold: 0, holdPartners: 0, withheld: 0, withheldPartners: 0, paid: 0, rated: 0 });
+  }
+  // What a good cell leaves behind is a number or true, never the cell's text.
+  const good = batch(deal, [{ partner: "P", gross: 100, terms: { hold: " YES ", withholding: " 12.5% " } }]).rows[0];
+  assert.equal(good.hold, true);
+  assert.equal(good.deal.withholding, 12.5);
+  assert.doesNotMatch(JSON.stringify(statement(good)), /YES|12\.5%/);
+  // The download writes the hold as one of two fixed words and the rest as numbers.
+  const app = read("app.js");
+  assert.match(app, /line\.push\(result\.onHold \? "Yes" : "No", percentCell\(result\.withholdingRate\), cents2\(result\.withheld\), cents2\(result\.paid\)\);/);
+  assert.equal(serialize([["Yes", 12.5, -0, 87.5]]), "Yes,12.5,0,87.5");
+});
+
+test("the columns for holds and withholding come last in the payouts download", () => {
+  const app = read("app.js");
+  const pushes = [...app.slice(app.indexOf("function exportBatch"), app.indexOf("var rows = [header];")).matchAll(/header\.push\(([^\n]*)\);/g)].map((m) => m[1]);
+  assert.deepEqual(pushes.slice(-2), [
+    '"Refunds", "Clawback from refunds", "Adjustment applied", "Original currency", "Original gross revenue", "Rate used"',
+    '"Payment on hold", "Withholding %", "Withheld", "Paid after withholding"',
+  ]);
+  // The first columns are where they have always been.
+  assert.match(app, /var header = \["Partner", "Gross revenue", "Deductions", "Net revenue", "Payout", "Held balance in", "Paid now", "Held", "Balance to carry forward", "Effective rate %", "Status"\];/);
+  // The page does not pick its own hold column back up from a payouts file,
+  // so last period's hold is not repeated without anyone asking.
+  const patterns = app.match(/var HOLD_COLUMN = \{[^\n]*patterns: \[([^\n]*)\] \};/)[1].split(", ").map((text) => new RegExp(text.slice(1, text.lastIndexOf("/")), "i"));
+  assert.equal(patterns.length, 3);
+  for (const header of ["Hold", "On hold", "hold payment", "Payment Hold", "Payout hold"]) assert.ok(patterns.some((pattern) => pattern.test(header)), header);
+  for (const header of ["Payment on hold", "Held", "Held balance in", "Withheld", "Withholding %", "Payout Threshold", "Household"]) assert.ok(!patterns.some((pattern) => pattern.test(header)), header);
+});
+
+test("printing every statement stays in the page, uses the print dialog, and has a limit", () => {
+  const app = read("app.js");
+  const css = read("style.css");
+  assert.match(app, /var MAX_PRINT = 500;/);
+  const body = app.slice(app.indexOf("function printAll()"), app.indexOf("function closeStatement()"));
+  assert.match(body, /all\.slice\(0, MAX_PRINT\)/);
+  assert.match(body, /window\.print\(\);/);
+  assert.doesNotMatch(body, /Blob|createObjectURL|saveCsv|createElement|iframe/);
+  // The print dialog is the only thing either print button asks the browser for.
+  assert.equal([...app.matchAll(/window\.print\(\)/g)].length, 2);
+  assert.equal([...app.matchAll(/window\.\w+\(/g)].filter((m) => !/window\.(print|scrollTo|addEventListener)\(/.test(m[0])).length, 0);
+  // Every statement, alone or with the others, is made by the one builder.
+  assert.equal([...app.matchAll(/statementSheet\(/g)].length, 2);
+  assert.equal([...app.matchAll(/make\("p", "statement-name"/g)].length, 1);
+  // The page break between partners comes from the stylesheet, inside the
+  // print rules, and from nowhere else.
+  const print = css.slice(css.indexOf("@media print"));
+  assert.match(print, /\.statement-open \.statement-sheet \+ \.statement-sheet \{[^}]*break-before: page;/);
+  assert.doesNotMatch(css.slice(0, css.indexOf("@media print")), /break-before|page-break/);
+  assert.doesNotMatch(css, /@import|url\(/);
+  const section = html.match(/<section id="statement"[\s\S]*?<\/section>/)[0];
+  assert.match(section, /id="statement-count"/);
+  assert.match(html, /<button type="button" id="print-all" class="button">Print all statements<\/button>/);
+});
+
+test("withholding always says it is not tax advice", () => {
+  const app = read("app.js");
+  assert.match(app, /This is arithmetic only, not tax advice\./);
+  assert.match(app, /Arithmetic only, not tax advice/);
+  assert.match(html, /This is arithmetic only, not tax advice\./);
+  assert.match(read("README.md"), /not tax advice/);
+  for (const name of ["app.js", "payout.js", "index.html"]) assert.doesNotMatch(read(name), /\b(1099|W-?8|W-?9|IRS|VAT|GST|treaty|backup withholding)\b/i, `${name} names a tax rule or form`);
+});
+
 test("the sample data holds no contact details", () => {
   require("../sample.js");
   const { text } = globalThis.RevShareSample;
