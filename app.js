@@ -697,6 +697,7 @@
     var valid = !grossError && !balanceError && state.current !== null;
     byId("results").classList.toggle("stale", !valid);
     byId("copy").disabled = !valid;
+    byId("copy-markdown").disabled = !valid;
     state.result = valid ? RevShare.calculate(state.current, gross, balance) : null;
     if (valid) renderResult();
 
@@ -975,6 +976,73 @@
     return rates;
   }
 
+  // The Markdown summaries. summary.js builds the text and escapes every
+  // value. The page's own formatters are passed in, so the figures read the
+  // same as on the page.
+  function markdownFormat() {
+    return {
+      money: money,
+      percent: percent,
+      count: function (number) {
+        return count.format(number);
+      },
+      terms: termsText,
+      status: status,
+    };
+  }
+
+  // Puts the Markdown on the clipboard. When the browser has no clipboard, or
+  // refuses, the text is shown in a read-only box, selected, to copy by hand.
+  function copyMarkdown(text, statusId, boxId) {
+    var note = byId(statusId);
+    var box = byId(boxId);
+    var area = byId(boxId + "-text");
+    box.hidden = true;
+    area.value = "";
+    function done() {
+      note.textContent = "Copied. The Markdown summary is on the clipboard.";
+    }
+    function fallback() {
+      area.value = text;
+      box.hidden = false;
+      note.textContent = "Not copied. The clipboard is not available, so the summary is in the box below.";
+      try {
+        area.focus();
+        area.select();
+      } catch (error) {}
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        navigator.clipboard.writeText(text).then(done, fallback);
+      } catch (error) {
+        fallback();
+      }
+    } else fallback();
+  }
+
+  byId("copy-markdown").addEventListener("click", function () {
+    if (!state.result) return;
+    var text = window.RevShareSummary.dealMarkdown(
+      { deal: state.current, result: state.result, proposed: state.comparison ? state.proposed : null, comparison: state.comparison },
+      markdownFormat(),
+    );
+    copyMarkdown(text, "copy-markdown-status", "copy-markdown-box");
+  });
+
+  byId("batch-markdown").addEventListener("click", function () {
+    if (!state.batch || !state.file) return;
+    var rate = state.withholding;
+    var text = window.RevShareSummary.batchMarkdown(
+      {
+        deal: rate > 0 ? Object.assign({}, state.current, { withholding: rate }) : state.current,
+        batch: state.batch.current,
+        fileName: state.file.name,
+      },
+      markdownFormat(),
+    );
+    copyMarkdown(text, "batch-markdown-status", "batch-markdown-box");
+  });
+
   function status(result) {
     if (result.carry < 0) return "Not paid, negative balance carried";
     if (result.onHold) return "Held, payment on hold";
@@ -1054,6 +1122,7 @@
     byId("export-statements").disabled = stale;
     byId("export-periods").disabled = stale;
     byId("print-all").disabled = stale;
+    byId("batch-markdown").disabled = stale;
     if (stale) return;
 
     var fileColumns = FILE_COLUMNS.map(function (column) {

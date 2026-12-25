@@ -117,6 +117,14 @@
             <button type="button" id="copy" class="button">Copy summary</button>
             <span id="copy-status" class="help" role="status"></span>
           </div>
+          <div class="actions">
+            <button type="button" id="copy-markdown" class="button">Copy summary as Markdown</button>
+            <span id="copy-markdown-status" class="help" role="status"></span>
+          </div>
+          <div id="copy-markdown-box" class="copy-box" hidden>
+            <label for="copy-markdown-box-text">Select all of this text and copy it.</label>
+            <textarea id="copy-markdown-box-text" rows="8" readonly spellcheck="false"></textarea>
+          </div>
         </section>
       </div>
 
@@ -381,6 +389,14 @@
             <button type="button" id="export-statements" class="button">Download statements as CSV</button>
             <button type="button" id="print-all" class="button">Print all statements</button>
           </div>
+          <div class="actions">
+            <button type="button" id="batch-markdown" class="button">Copy summary as Markdown</button>
+            <span id="batch-markdown-status" class="help" role="status"></span>
+          </div>
+          <div id="batch-markdown-box" class="copy-box" hidden>
+            <label for="batch-markdown-box-text">Select all of this text and copy it.</label>
+            <textarea id="batch-markdown-box-text" rows="8" readonly spellcheck="false"></textarea>
+          </div>
           <p class="help">
             The Statement button on each row opens a plain statement for that partner that you
             can print. Print all statements lays out every partner's statement, one partner to
@@ -503,6 +519,7 @@
     <script src="csv.js"></script>
     <script src="payout.js"></script>
     <script src="sample.js"></script>
+    <script src="summary.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

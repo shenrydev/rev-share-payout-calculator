@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const root = path.join(__dirname, "..");
 const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
-const scripts = ["guard.js", "csv.js", "payout.js", "sample.js", "app.js"];
+const scripts = ["guard.js", "csv.js", "payout.js", "sample.js", "summary.js", "app.js"];
 const html = read("index.html");
 
 test("the page forbids all network requests and unsafe script sinks", () => {
@@ -409,4 +409,23 @@ test("there are no dependencies to compromise", () => {
   const pkg = JSON.parse(read("package.json"));
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
+});
+
+test("the Markdown summary is built by summary.js, and the page only copies it or shows it in a read-only box", () => {
+  const app = read("app.js");
+  const summary = read("summary.js");
+  // The text comes from the two builders, which escape every value they place.
+  assert.equal([...app.matchAll(/RevShareSummary\.(dealMarkdown|batchMarkdown)\(/g)].length, 2);
+  assert.equal([...app.matchAll(/clipboard\.writeText\(text\)\.then\(done, fallback\)/g)].length, 1);
+  // The page writes to the clipboard and never reads from it.
+  for (const name of scripts) assert.doesNotMatch(read(name), /clipboard\.read|addEventListener\(\s*["']paste/, `${name} reads the clipboard`);
+  // The partner name and the file name both go through the escape.
+  assert.match(summary, /function tableLine\(cells\) \{\s*return "\| " \+ cells\.map\(function \(cell\) \{\s*return escapeMarkdown\(cell\);/);
+  assert.match(summary, /escapeMarkdown\(input\.fileName\)/);
+  // Paid after withholding is taken from the same function the page uses.
+  assert.equal([...summary.matchAll(/RevShare\.afterWithholding\(/g)].length, 2);
+  assert.match(summary, /Withholding is arithmetic only, not tax advice\./);
+  // The fallback boxes are read-only fields in the page, filled through .value.
+  for (const id of ["copy-markdown-box-text", "batch-markdown-box-text"]) assert.match(html, new RegExp('<textarea id="' + id + '"[^>]*\\sreadonly'));
+  for (const id of ["copy-markdown-status", "batch-markdown-status"]) assert.match(html, new RegExp('<span id="' + id + '"[^>]*role="status"'));
 });
