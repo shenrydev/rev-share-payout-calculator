@@ -6,7 +6,7 @@ Everything runs in your browser. Your deal terms and partner revenue are never u
 
 **[Try the live demo](https://shenrydev.github.io/rev-share-payout-calculator/)**
 
-[![The calculator showing a tiered revenue share deal, the partner payout, and a tier breakdown](docs/screenshot.png)](https://shenrydev.github.io/rev-share-payout-calculator/)
+[![The payouts for the made-up sample partners with a 10% default withholding: 17 partners, $96,234 paid now, $9,623 withheld, $86,611 paid after withholding, the Copy summary as Markdown button, and the payout table with one partner held on a payment hold](docs/screenshot.png)](https://shenrydev.github.io/rev-share-payout-calculator/)
 
 ## What it does
 
@@ -33,6 +33,7 @@ Everything runs in your browser. Your deal terms and partner revenue are never u
 - **Makes a statement per partner:** a plain view of how one partner's payout was worked out, to print or save as a PDF from the print dialog. One more download holds every partner's statement.
 - **Prints every statement at once:** one button lays out all the statements, one partner to a page, and opens the print dialog.
 - **Copies a summary:** one click gives you plain text for an email or a deal note.
+- **Copies a summary as Markdown:** one button puts the deal, or the whole partner file, on the clipboard as Markdown for a ticket, a doc, or a chat: the terms, the totals, holds, withholding, and a table of the top 20 partners by payout.
 
 Press **Try it with sample data** on the page to see the partner list work on made-up partners first. The sample has partners with their own terms, one with its own tiers, one split over two rows, two paid in other currencies, one with a clawback, one on hold, one with withholding, and two rows that are skipped. **Try it with a sample last period** then loads a made-up payouts file to compare with. [What the sample shows](#what-the-sample-shows) has the numbers.
 
@@ -57,6 +58,26 @@ cd rev-share-payout-calculator && python3 -m http.server 8000
 ```
 
 Then open `http://localhost:8000`.
+
+## Copy a summary as Markdown
+
+There are two **Copy summary as Markdown** buttons.
+
+- Under **Results**, the button copies the one deal on the page: its terms, gross and net revenue, the payout, what is paid now, and what you keep. With a proposed deal on, that deal and the change are added.
+- Under the partner file's totals, the button copies the whole file: the terms on the page, the file name, partners, gross revenue, total payout, what you keep, paid now, and the balance carried forward. Partners on hold and the amount carried for them get a line. When withholding is used, so do the amount withheld and the amount paid after withholding, with the note that it is arithmetic only, not tax advice. A table lists the 20 partners with the largest payouts, and one line counts the rest.
+
+The figures are the ones on the page, written the same way. The page shows "Copied." when the text is on the clipboard. If the browser has no clipboard or refuses, the text appears in a read-only box, already selected, so you can copy it by hand.
+
+Partner names and the file name are made safe before they go into the Markdown. Characters that Markdown or HTML would act on are escaped, line breaks become spaces, a web address is broken so it does not turn into a link, and a name longer than 80 characters is cut. The summary is text on your clipboard. Nothing is sent anywhere.
+
+From the made-up sample with a 10% default withholding:
+
+```
+- **Paid now:** $96,234
+- **On hold:** 1 partner, $267.90 carried forward
+- **Withheld:** $9,623 from 10 partners
+- **Paid after withholding:** $86,611
+```
 
 ## How the math works
 
@@ -437,10 +458,11 @@ node --test
 | `payout.js` | The revenue share math: tiers, guarantee, cap, threshold, held and negative balances, refunds and clawbacks, payment holds, withholding, currency conversion, terms and tiers per partner, adding up rows, statement lines, the comparison of two deals and of two periods, break-even, and the chart series |
 | `csv.js` | Reads and writes CSV, with no dependencies |
 | `app.js` | Connects the page to the math |
+| `summary.js` | Builds the Markdown summaries and escapes every value in them |
 | `sample.js` | Made-up partners for the sample buttons: this period's partner file and last period's payouts file |
 | `guard.js` | Keeps the page hidden if another site tries to embed it |
 | `style.css` | Styles, light and dark |
-| `test/` | Tests for the math, the clawback rules, holds and withholding, currency conversion, the period comparison, the CSV reader, the sample files' numbers, and the security promises |
+| `test/` | Tests for the math, the clawback rules, holds and withholding, currency conversion, the period comparison, the CSV reader, the sample files' numbers, the Markdown summaries, and the security promises |
 
 ## Want payouts that run themselves?
 

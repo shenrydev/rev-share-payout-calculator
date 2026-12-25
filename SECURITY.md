@@ -16,13 +16,14 @@ Deal terms and partner revenue are confidential. This tool is built so that neit
 - A partner statement is shown in the same page. It opens no new window and is not stored. Printing it uses your browser's own print dialog.
 - Printing every statement at once works the same way. The statements are laid out in the same page and the stylesheet puts each partner on its own page. No new window, no file, no library.
 - A withholding rate is read from the file or typed by you. None is built in or looked up. It is arithmetic only, not tax advice.
+- "Copy summary as Markdown" puts text on your clipboard when you press it, or shows it in a read-only box when the clipboard is not available. The page never reads your clipboard. The summary of a partner file holds the file name and up to 20 partner names.
 - The tool has no connection to your billing, payment, or partner systems. It cannot pay anyone or change anything.
 
 ## How to check this yourself
 
 1. Open the page, then open your browser's developer tools and select the Network tab.
 2. Change the deal and load a file. No requests appear.
-3. Read the source. It is six small files: `index.html`, `guard.js`, `csv.js`, `payout.js`, `sample.js`, `app.js`.
+3. Read the source. It is seven small files: `index.html`, `guard.js`, `csv.js`, `payout.js`, `sample.js`, `summary.js`, `app.js`.
 
 You can also download the repo, turn off your internet connection, and open `index.html`. It works the same.
 
@@ -37,6 +38,7 @@ You can also download the repo, turn off your internet connection, and open `ind
 | A terms cell in a partner file that is not a number | The row is skipped and listed with a reason. The reason never repeats what the cell held. |
 | A tiers cell in a partner file that holds script, markup, or a formula | The cell is read by a strict parser that accepts only rates, amounts, and the words `to`, `above`, `whole`, and `marginal`. Anything else skips the row. The reason names the tier and never repeats the text. The page and the download write tiers again from the numbers that were read, not from the cell. |
 | A partner name that holds script, markup, or a formula | It is shown as plain text in the table, the skipped list, the statement, the comparison, and the button label. In every download it goes through the same formula guard, on every line. |
+| A partner name or file name that holds Markdown, markup, a link, or a formula, copied in the Markdown summary | Every value goes through one escape function. `\` is escaped first, then `&`, `<`, and `>` become entities, then `` \| ` * _ [ ] ~ # `` get a backslash. Line breaks become spaces, so a name cannot start a new table row or a heading. A backslash is put into `http:`, `https:`, `ftp:`, `mailto:`, and `www.` so a bare address is not turned into a link. A value over 80 characters is cut. |
 | A currency cell that holds script, markup, or a formula | A currency is used only when the cell is exactly three letters. Anything else skips the row, and the reason never repeats the text. A rate is read only from the fields on the page, never from the file. |
 | An adjustment or a refund that holds a formula | It is read by the same strict amount reader as revenue. Anything that is not a plain amount skips the row. A negative amount is written to a download as a number, not as text a spreadsheet could run. |
 | A hold or withholding cell that holds script, markup, or a formula | A hold is used only when the cell is one of a few fixed words for yes or no. A withholding rate is read by the same strict reader as every other rate. Anything else skips the row, and the reason never repeats the text. The download writes the hold as `Yes` or `No` and the rest as numbers. |
