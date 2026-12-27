@@ -37,6 +37,11 @@
   var REVENUE_PATTERNS = [/^(gross\s*)?revenue$/i, /gross/i, /revenue|sales|gmv/i, /amount|total/i];
   // Rate fields are made for this many currency codes at most.
   var MAX_CODES = 30;
+  // The columns of an adjustments file.
+  var LEDGER_AMOUNT_PATTERNS = [/^(amount|adjustments?|clawbacks?)$/i, /amount|adjust|clawback|credit|debit/i];
+  var LEDGER_NOTE_PATTERNS = [/^(reason|notes?|memo|description)$/i, /reason|note|memo|description/i];
+  // The most lines of an adjustments file one statement line spells out.
+  var MAX_LEDGER_DETAIL = 10;
 
   var whole = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
   var cents = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
@@ -312,6 +317,7 @@
     chartWidth: 0,
     file: null,
     previous: null,
+    ledger: null,
     periods: null,
     rateText: {},
     rateKey: null,
@@ -862,6 +868,69 @@
     renderBatch();
   }
 
+  // An adjustments file: a partner, an amount, and a reason on each line.
+  function loadLedger(text, fileName) {
+    var file = readText(text, fileName, byId("ledger-error"), byId("ledger-status"));
+    if (!file) return;
+    var partnerGuess = guess(file.headers, PARTNER_PATTERNS);
+    var amountGuess = guess(file.headers, LEDGER_AMOUNT_PATTERNS);
+    fillSelect("ledger-partner", file.headers, partnerGuess === -1 ? 0 : partnerGuess);
+    fillSelect("ledger-amount", file.headers, amountGuess === -1 ? file.headers.length - 1 : amountGuess);
+    fillSelect("ledger-note", file.headers, guess(file.headers, LEDGER_NOTE_PATTERNS), "Not in the file");
+    state.ledger = file;
+    state.shown = PAGE;
+    renderBatch();
+  }
+
+  function clearLedger() {
+    state.ledger = null;
+    showError(byId("ledger-error"), "");
+    byId("ledger-status").textContent = "";
+    renderBatch();
+    byId("ledger-sample").focus();
+  }
+
+  // The lines of the adjustments file as the math wants them.
+  function ledgerEntries(file) {
+    var partner = Number(byId("ledger-partner").value);
+    var amount = Number(byId("ledger-amount").value);
+    var note = Number(byId("ledger-note").value);
+    return file.rows.map(function (row) {
+      return { partner: row[partner], amount: RevShare.parseAmount(row[amount]), note: note === -1 ? "" : row[note] };
+    });
+  }
+
+  // Shows what the adjustments file did. report is null when there is none.
+  function renderLedger(report) {
+    byId("ledger").hidden = !report;
+    byId("ledger-clear").hidden = !state.ledger;
+    if (!report) return;
+    var left = report.problems.length;
+    byId("ledger-applied").textContent = count.format(report.applied);
+    byId("ledger-added").textContent = money(report.added);
+    byId("ledger-taken").textContent = money(report.taken);
+    byId("ledger-left").textContent = count.format(left);
+    var notes = [plural(report.applied, "line") + " of " + count.format(report.lines) + (report.applied === 1 ? " was" : " were") + " applied to " + plural(report.partners, "payout") + ", a net " + signedMoney(report.net) + "."];
+    if (report.unmatched > 0) {
+      notes.push(plural(report.unmatched, "line") + ", " + signedMoney(report.unmatchedTotal) + " in all, " + (report.unmatched === 1 ? "names" : "name") + " a partner that is not in the partner file.");
+    }
+    if (report.skipped > 0) notes.push(plural(report.skipped, "line") + (report.skipped === 1 ? " names" : " name") + " a partner that was skipped in the partner file.");
+    if (report.bad > 0) notes.push(plural(report.bad, "line") + " could not be read.");
+    if (left > 0) notes.push("None of these changed a payout.");
+    if (state.ledger.truncated) notes.push("Only the first " + count.format(MAX_ROWS) + " lines were read.");
+    byId("ledger-note-text").textContent = notes.join(" ");
+    var list = byId("ledger-problem-rows");
+    list.textContent = "";
+    report.problems.slice(0, MAX_PROBLEMS).forEach(function (problem) {
+      var text = "Line " + count.format(problem.index + 2) + ", " + (String(problem.partner || "").trim() || "no name");
+      if (problem.amount !== 0) text += ", " + signedMoney(problem.amount);
+      list.appendChild(make("li", "", text + ": " + problem.reason + "."));
+    });
+    byId("ledger-problems").hidden = left === 0;
+    byId("ledger-problem-more").hidden = left <= MAX_PROBLEMS;
+    byId("ledger-problem-more").textContent = "And " + plural(left - MAX_PROBLEMS, "more line") + ".";
+  }
+
   function clearPrevious() {
     state.previous = null;
     showError(byId("previous-error"), "");
@@ -1037,6 +1106,7 @@
         deal: rate > 0 ? Object.assign({}, state.current, { withholding: rate }) : state.current,
         batch: state.batch.current,
         fileName: state.file.name,
+        ledger: state.batch.ledger,
       },
       markdownFormat(),
     );
@@ -1149,6 +1219,9 @@
     var ownCurrency = columns.currency !== -1;
     var rows = fileRows(file, columns);
     var combine = byId("row-mode").value === "combine";
+    // The adjustments file adds its amounts to the rows before the math runs.
+    var ledger = state.ledger ? RevShare.applyLedger(rows, ledgerEntries(state.ledger)) : null;
+    if (ledger) rows = ledger.rows;
 
     // Last period's file, when its payouts are worked out here, goes through
     // the same math with the same rates.
@@ -1180,7 +1253,9 @@
         proposed.payout += next.payout;
       });
     }
-    state.batch = { current: batch, proposed: proposed };
+    var ledgerReport = ledger ? RevShare.ledgerReport(ledger, batch, options) : null;
+    state.batch = { current: batch, proposed: proposed, ledger: ledgerReport };
+    renderLedger(ledgerReport);
 
     var totals = batch.totals;
     byId("batch-partners").textContent = count.format(totals.partners);
@@ -1262,7 +1337,7 @@
     var head = byId("batch-head");
     head.textContent = "";
     var titles = ["Partner", "Gross revenue", "Payout", "Effective rate", "Status"];
-    var showClawbacks = columns.adjust !== -1 || totals.clawbackPartners > 0;
+    var showClawbacks = columns.adjust !== -1 || totals.clawbackPartners > 0 || Boolean(ledgerReport && ledgerReport.applied > 0);
     var showBalance = ownBalance || totals.owedPartners > 0 || payment.holdPartners > 0;
     if (ownCurrency) titles.splice(1, 0, "Revenue as it came in");
     if (combine) titles.splice(1, 0, "Rows added up");
@@ -1608,9 +1683,14 @@
       } else if (line.kind === "adjust") {
         label = "Adjustment";
         detail = line.amount < 0 ? "A clawback, taken off after the minimum guarantee" : "Added after the minimum guarantee and before the cap";
+        if (line.amount === 0) detail = "The lines add up to zero";
         line.parts.forEach(function (part) {
           detail += ". " + codeMoney(part.code, part.original) + " at " + rateText(part.code, part.rate);
         });
+        line.ledger.slice(0, MAX_LEDGER_DETAIL).forEach(function (entry) {
+          detail += ". From the adjustments file: " + (entry.code ? codeMoney(entry.code, entry.amount) : signedMoney(entry.amount)) + (entry.note ? ", " + entry.note : "");
+        });
+        if (line.ledger.length > MAX_LEDGER_DETAIL) detail += ". And " + plural(line.ledger.length - MAX_LEDGER_DETAIL, "more line") + " from the adjustments file";
       } else if (line.kind === "cap") {
         label = "Cap";
         detail = "Lowers the payout from " + money(line.before) + " to " + money(line.after);
@@ -1813,6 +1893,14 @@
     loadPrevious(window.RevShareSample.previous.text, window.RevShareSample.previous.name);
   });
   byId("previous-clear").addEventListener("click", clearPrevious);
+  byId("ledger-file").addEventListener("change", function (event) {
+    loadFile(event.target.files[0], loadLedger, byId("ledger-error"), byId("ledger-status"));
+    event.target.value = "";
+  });
+  byId("ledger-sample").addEventListener("click", function () {
+    loadLedger(window.RevShareSample.adjustments.text, window.RevShareSample.adjustments.name);
+  });
+  byId("ledger-clear").addEventListener("click", clearLedger);
   byId("reporting").addEventListener("input", function () {
     state.shown = PAGE;
     renderBatch();
@@ -1843,7 +1931,7 @@
   byId("sample").addEventListener("click", function () {
     loadText(window.RevShareSample.text, window.RevShareSample.name);
   });
-  ["col-partner", "col-revenue", "row-mode", "prev-partner", "prev-revenue", "prev-payout"]
+  ["col-partner", "col-revenue", "row-mode", "prev-partner", "prev-revenue", "prev-payout", "ledger-partner", "ledger-amount", "ledger-note"]
     .concat(
       FILE_COLUMNS.concat([HOLD_COLUMN, ADJUST_COLUMN, CURRENCY_COLUMN]).map(function (column) {
         return column.id;

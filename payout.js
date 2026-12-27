@@ -967,6 +967,127 @@
     };
   }
 
+  // The longest note of an adjustments file line that is kept.
+  var MAX_NOTE = 80;
+
+  // A note as one line of plain text, cut to MAX_NOTE.
+  function cleanNote(note) {
+    var text = note === null || note === undefined ? "" : String(note);
+    text = text.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, " ").trim();
+    if (text.length <= MAX_NOTE) return text;
+    var kept = text.slice(0, MAX_NOTE);
+    var last = kept.charCodeAt(kept.length - 1);
+    if (last >= 0xd800 && last <= 0xdbff) kept = kept.slice(0, -1);
+    return kept + "...";
+  }
+
+  // Adds the lines of an adjustments file to the rows of a partner file,
+  // before batch runs. The math does not change: each amount is added to
+  // the adjustment of the first row that carries the partner's name, as if
+  // it had been in the adjustment column of that row. So it is in that
+  // row's currency, it is applied after the guarantee and before the cap,
+  // and a payout that ends below zero is not paid and is carried forward as
+  // a negative balance.
+  // rows: what batch takes. They are not changed. A copy is returned.
+  // entries: [{ partner, amount, note }]. amount is a number, negative for a
+  // clawback. note is optional text.
+  // Names match as they do when rows are added up: letter case and spaces at
+  // either end are ignored.
+  // Returns { rows, lines }. lines has one item per entry, in order:
+  //   { index, partner, amount, note, target, reason }
+  // target is the row the amount was added to, or -1 when it was not added.
+  // reason is "" or why not. A reason never repeats what a cell held.
+  function applyLedger(rows, entries) {
+    var first = new Map();
+    rows.forEach(function (row, index) {
+      var key = partnerKey(row.partner);
+      if (key !== "" && !first.has(key)) first.set(key, index);
+    });
+    var out = rows.map(function (row) {
+      return Object.assign({}, row);
+    });
+    var lines = (entries || []).map(function (entry, index) {
+      var line = { index: index, partner: entry.partner, amount: entry.amount, note: cleanNote(entry.note), target: -1, reason: "" };
+      var key = partnerKey(entry.partner);
+      if (key === "") line.reason = "the line has no partner name";
+      else if (!isNumber(entry.amount)) line.reason = "the amount is not a number";
+      else if (Math.abs(entry.amount) > MAX_MONEY) line.reason = "the amount is too large";
+      else if (!first.has(key)) line.reason = "no partner in the partner file has this name";
+      if (line.reason !== "") {
+        if (!isNumber(line.amount) || Math.abs(line.amount) > MAX_MONEY) line.amount = 0;
+        return line;
+      }
+      line.target = first.get(key);
+      var row = out[line.target];
+      row.adjust = (row.adjust === undefined ? 0 : row.adjust) + entry.amount;
+      return line;
+    });
+    return { rows: out, lines: lines };
+  }
+
+  // What the adjustments file did, once batch has run on the rows that
+  // applyLedger returned. It also gives each paid partner its own lines:
+  // every item of result.rows that got any carries
+  //   ledger: [{ amount, code, converted, note }]
+  // where amount is as the file gave it, code is the currency of the row it
+  // was added to ("" for the reporting currency), and converted is the
+  // amount in the reporting currency.
+  // ledger: what applyLedger returned. result: what batch returned.
+  // options: the same options batch was given.
+  // Returns { lines, applied, partners, added, taken, net, unmatched,
+  //   unmatchedTotal, skipped, bad, problems }.
+  // applied counts the lines that reached a payout and partners the
+  // payouts they reached. added and taken are the positive and the negative
+  // amounts in the reporting currency, and net is the two together.
+  // unmatched counts the lines that name no partner in the file and
+  // unmatchedTotal adds them up as written. skipped counts the lines whose
+  // partner was skipped by batch. bad counts the lines that could not be
+  // read. problems lists every line that was not applied as
+  // { index, partner, amount, reason }.
+  function ledgerReport(ledger, result, options) {
+    var byIndex = new Map();
+    result.rows.forEach(function (item) {
+      byIndex.set(item.index, item);
+    });
+    var own = reportingCode(options);
+    var report = { lines: ledger.lines.length, applied: 0, partners: 0, added: 0, taken: 0, net: 0, unmatched: 0, unmatchedTotal: 0, skipped: 0, bad: 0, problems: [] };
+    ledger.lines.forEach(function (line) {
+      if (line.target === -1) {
+        if (line.reason === "no partner in the partner file has this name") {
+          report.unmatched++;
+          report.unmatchedTotal += line.amount;
+        } else report.bad++;
+        report.problems.push({ index: line.index, partner: line.partner, amount: line.amount, reason: line.reason });
+        return;
+      }
+      // When rows are added up, the first row of a partner stands for it.
+      // When they are not, the row itself is the payout.
+      var item = byIndex.get(line.target);
+      if (!item) {
+        report.skipped++;
+        report.problems.push({ index: line.index, partner: line.partner, amount: line.amount, reason: "the partner was skipped in the partner file" });
+        return;
+      }
+      var read = readCurrency(ledger.rows[line.target].currency);
+      var code = read.code && read.code !== own ? read.code : "";
+      var rate = 1;
+      (item.currencies || []).forEach(function (entry) {
+        if (entry.code === code) rate = entry.rate;
+      });
+      var converted = line.amount * rate;
+      if (!item.ledger) {
+        item.ledger = [];
+        report.partners++;
+      }
+      item.ledger.push({ amount: line.amount, code: code, converted: converted, note: line.note });
+      report.applied++;
+      if (converted > 0) report.added += converted;
+      else report.taken += converted;
+      report.net += converted;
+    });
+    return report;
+  }
+
   // The lines of one partner's statement, as numbers. The page puts the
   // words around them.
   // row: one entry of batch().rows.
@@ -990,7 +1111,8 @@
   //           the guarantee, and clawback what refunds took off the share,
   //           which still comes off.
   //   "adjust": only there when there is an adjustment. parts lists what
-  //           came in another currency as { code, rate, original }.
+  //           came in another currency as { code, rate, original }. ledger
+  //           lists what an adjustments file added. See ledgerReport.
   //   "cap": only there when it lowered the payout. amount is the change.
   //           Carries before and after.
   //   "payout": this period's payout. The share, the guarantee, the
@@ -1040,10 +1162,12 @@
     if (result.raised > 0) {
       lines.push({ kind: "guarantee", amount: result.raised, before: result.shareBefore, after: deal.guarantee, clawback: result.clawback });
     }
-    if (result.adjust !== 0) {
+    var ledger = row.ledger || [];
+    if (result.adjust !== 0 || ledger.length > 0) {
       lines.push({
         kind: "adjust",
         amount: result.adjust,
+        ledger: ledger,
         parts: foreign
           .filter(function (entry) {
             return entry.adjust !== 0;
@@ -1204,6 +1328,9 @@
     readCurrency: readCurrency,
     currencyCodes: currencyCodes,
     comparePeriods: comparePeriods,
+    applyLedger: applyLedger,
+    ledgerReport: ledgerReport,
+    MAX_NOTE: MAX_NOTE,
     parseAmount: parseAmount,
     MAX_RATE: MAX_RATE,
     MAX_MONEY: MAX_MONEY,

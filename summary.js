@@ -118,6 +118,15 @@
       lines.push(item("Paid after withholding", format.money(paidAfter)));
     }
     if (batch.skipped > 0) lines.push(item(batch.combined ? "Partners skipped" : "Rows skipped", format.count(batch.skipped)));
+    // What an adjustments file did, when one is loaded. See RevShare.ledgerReport.
+    var ledger = input.ledger;
+    if (ledger) {
+      var left = ledger.problems.length;
+      var applied = format.count(ledger.applied) + (ledger.applied === 1 ? " line" : " lines") + " applied to " + format.count(ledger.partners) + (ledger.partners === 1 ? " payout" : " payouts");
+      applied += ", " + format.money(ledger.added) + " added and " + format.money(ledger.taken) + " taken off";
+      if (left > 0) applied += ", " + format.count(left) + (left === 1 ? " line" : " lines") + " not applied";
+      lines.push(item("Adjustments file", applied));
+    }
 
     // Largest payout first. Partners with the same payout keep the file's order.
     var ranked = batch.rows

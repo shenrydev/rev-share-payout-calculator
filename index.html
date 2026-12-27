@@ -344,6 +344,64 @@
             <div id="rate-rows" class="columns columns-terms"></div>
             <p id="rates-note" class="help" hidden></p>
           </div>
+          <h3 class="spaced" id="ledger-title">Adjustments from a second file</h3>
+          <p class="help">
+            Load a small CSV of adjustments: a partner name, an amount, and a reason if you
+            keep one. Write a clawback as a negative amount. A partner can have several lines.
+            Each amount is added to that partner's payout the same way an amount in the
+            adjustment column is, and each line is listed on the partner's statement. A line
+            that names no partner in the partner file is listed here and is not applied.
+          </p>
+          <div class="actions">
+            <label class="button pick" for="ledger-file">Choose an adjustments CSV</label>
+            <input id="ledger-file" class="offscreen" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
+            <button type="button" id="ledger-sample" class="button">Try it with sample adjustments</button>
+            <button type="button" id="ledger-clear" class="button" hidden>Remove adjustments</button>
+            <span id="ledger-status" class="help" role="status"></span>
+          </div>
+          <p id="ledger-error" class="error" role="alert" hidden></p>
+          <div id="ledger" hidden>
+            <div class="columns columns-terms">
+              <div class="field">
+                <label for="ledger-partner">Adjustments, partner name column</label>
+                <select id="ledger-partner"></select>
+              </div>
+              <div class="field">
+                <label for="ledger-amount">Adjustments, amount column</label>
+                <select id="ledger-amount"></select>
+                <p class="help">In the currency of the partner's first row in the partner file.</p>
+              </div>
+              <div class="field">
+                <label for="ledger-note">Adjustments, reason column</label>
+                <select id="ledger-note"></select>
+              </div>
+            </div>
+            <dl class="stats stats-wide">
+              <div>
+                <dt>Lines applied</dt>
+                <dd id="ledger-applied">0</dd>
+              </div>
+              <div>
+                <dt>Added to payouts</dt>
+                <dd id="ledger-added">$0</dd>
+              </div>
+              <div>
+                <dt>Taken off payouts</dt>
+                <dd id="ledger-taken">$0</dd>
+              </div>
+              <div>
+                <dt>Lines not applied</dt>
+                <dd id="ledger-left">0</dd>
+              </div>
+            </dl>
+            <p id="ledger-note-text" class="help"></p>
+            <div id="ledger-problems" hidden>
+              <h4 class="spaced">Lines not applied</h4>
+              <ul id="ledger-problem-rows" class="problems"></ul>
+              <p id="ledger-problem-more" class="help" hidden></p>
+            </div>
+          </div>
+          <h3 class="spaced">Totals</h3>
           <dl class="stats stats-wide">
             <div>
               <dt>Partners</dt>

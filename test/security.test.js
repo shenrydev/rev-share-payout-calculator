@@ -224,12 +224,13 @@ test("the file size and row limits are still in place", () => {
   assert.match(app, /var MAX_ROWS = 50000;/);
   assert.match(app, /file\.size > MAX_BYTES/);
   assert.match(app, /Csv\.parse\(text, \{ maxRows: MAX_ROWS \}\)/);
-  // The second file picker, for last period, goes through the same two limits.
+  // The file pickers for last period and for adjustments go through the same
+  // two limits: one reader and one parser for all three.
   assert.equal([...app.matchAll(/Csv\.parse\(/g)].length, 1);
   assert.equal([...app.matchAll(/new FileReader\(/g)].length, 1);
   assert.equal([...app.matchAll(/\.readAsText\(/g)].length, 1);
-  assert.equal([...html.matchAll(/<input[^>]*type="file"/g)].length, 2);
-  assert.equal([...app.matchAll(/loadFile\(event\./g)].length, 3);
+  assert.equal([...html.matchAll(/<input[^>]*type="file"/g)].length, 3);
+  assert.equal([...app.matchAll(/loadFile\(event\./g)].length, 4);
 });
 
 test("no exchange rate is built in, looked up, or filled in", () => {
@@ -428,4 +429,69 @@ test("the Markdown summary is built by summary.js, and the page only copies it o
   // The fallback boxes are read-only fields in the page, filled through .value.
   for (const id of ["copy-markdown-box-text", "batch-markdown-box-text"]) assert.match(html, new RegExp('<textarea id="' + id + '"[^>]*\\sreadonly'));
   for (const id of ["copy-markdown-status", "batch-markdown-status"]) assert.match(html, new RegExp('<span id="' + id + '"[^>]*role="status"'));
+});
+
+test("a hostile adjustments file is never used, repeated, or run", () => {
+  const { batch, applyLedger, ledgerReport, parseAmount, statement, MAX_NOTE } = require("../payout.js");
+  const { parse, serialize } = require("../csv.js");
+  const deal = { model: "flat", rate: 30, tierMode: "marginal", tiers: [{ upTo: null, rate: 30 }], deductions: 5, guarantee: 0, cap: null, threshold: 50 };
+  const rows = [{ partner: "Alder Row", gross: 10000 }];
+  const hostile = ["=1+1", "@SUM(A1:A9)", "<script>alert(1)</script>", "1e5", "0x10", "100; DROP", "--5", "Infinity", "NaN", ""];
+  const entries = hostile.map((cell) => ({ partner: "Alder Row", amount: parseAmount(cell), note: "ok" }));
+  const ledger = applyLedger(rows, entries);
+  const result = batch(deal, ledger.rows);
+  const report = ledgerReport(ledger, result);
+  // Not one of them is read as an amount, so the payout is untouched.
+  assert.equal(report.applied, 0);
+  assert.equal(report.bad, hostile.length);
+  assert.equal(result.rows[0].result.payout, 2850);
+  for (const problem of report.problems) {
+    assert.equal(problem.reason, "the amount is not a number");
+    assert.equal(problem.amount, 0);
+  }
+  // A hostile partner name or reason stays text. The reason for a line that
+  // is not applied is fixed text, and a note is one line of limited length.
+  const names = ['=HYPERLINK("http://evil.example","Pay")', "<img src=x onerror=alert(1)>", "+1+1"];
+  const second = applyLedger(
+    names.map((name) => ({ partner: name, gross: 1000 })),
+    names.map((name) => ({ partner: name, amount: -10, note: "=cmd|' /C calc'!A0\r\n<b>" + "N".repeat(500) })),
+  );
+  const paid = batch(deal, second.rows);
+  const fixed = [
+    "the line has no partner name",
+    "the amount is not a number",
+    "the amount is too large",
+    "no partner in the partner file has this name",
+    "the partner was skipped in the partner file",
+  ];
+  ledgerReport(second, paid).problems.forEach((problem) => assert.ok(fixed.indexOf(problem.reason) !== -1));
+  assert.equal(ledgerReport(second, batch(deal, second.rows)).applied, 3);
+  for (const line of second.lines) {
+    assert.doesNotMatch(line.note, /[\r\n\t]/);
+    assert.ok(line.note.length <= MAX_NOTE + 3);
+  }
+  // In a download a note that starts like a formula gets the same guard as
+  // any other cell.
+  const again = batch(deal, second.rows);
+  ledgerReport(second, again);
+  const note = statement(again.rows[0]).lines.find((line) => line.kind === "adjust").ledger[0].note;
+  const back = parse(serialize([["Detail"], [note]]));
+  assert.ok(back.rows[0][0].startsWith("'="));
+});
+
+test("the adjustments file comes in through the same reader and limits, and adds no download", () => {
+  const app = read("app.js");
+  assert.match(app, /function loadLedger\(text, fileName\) \{\s*var file = readText\(text, fileName, byId\("ledger-error"\), byId\("ledger-status"\)\);/);
+  assert.match(app, /loadFile\(event\.target\.files\[0\], loadLedger, byId\("ledger-error"\), byId\("ledger-status"\)\);/);
+  // Amounts are read by the strict amount reader, never by Number or parseFloat.
+  assert.match(app, /amount: RevShare\.parseAmount\(row\[amount\]\)/);
+  assert.doesNotMatch(app.slice(app.indexOf("function ledgerEntries"), app.indexOf("function renderLedger")), /Number\(row|parseFloat/);
+  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 4);
+});
+
+test("the sample adjustments hold no contact details", () => {
+  require("../sample.js");
+  const text = globalThis.RevShareSample.adjustments.text;
+  assert.doesNotMatch(text, /@|https?:|www\.|\.(com|net|org|io)\b/i);
+  assert.doesNotMatch(text, /\d{3}\D{0,2}\d{3}\D\d{4}/);
 });

@@ -30,6 +30,22 @@
       'P-119,Dapple Court Reviews,Publisher,"3,000.00",,,,,,,,GBP,',
       "P-120,Bramble Quay Deals,Affiliate,$640.00,,,$500,,,,,,-$700.00",
     ].join("\n"),
+    // An adjustments file for the same made-up partners. One line names a
+    // partner that is not in the partner file, one names a partner whose row
+    // is skipped, and one has an amount that is not a number.
+    adjustments: {
+      name: "sample-adjustments.csv",
+      text: [
+        "Partner,Amount,Reason",
+        '"Northgate Deals","-$1,250.00",Chargebacks from the spring promotion',
+        "Northgate Deals,300.00,Bonus for a featured placement",
+        "Lanternfish Video,-85.50,Duplicate order reversed",
+        "wren hollow journal,150.00,Content fee in the partner's own currency",
+        "Osprey Lane Digest,-40.00,Returned order from last period",
+        "Pikes Ridge Outdoors,-20.00,Late refund",
+        "Vireo Wellness Notes,to be confirmed,Disputed order",
+      ].join("\n"),
+    },
     // A payouts file as this page writes it, for the same made-up partners one
     // period earlier. It was made by running the page on invented revenue.
     previous: {
