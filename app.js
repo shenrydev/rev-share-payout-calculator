@@ -931,6 +931,33 @@
     byId("ledger-problem-more").textContent = "And " + plural(left - MAX_PROBLEMS, "more line") + ".";
   }
 
+  // Shows how much of the total payout the largest partners get.
+  function renderConcentration(rows) {
+    var result = RevShare.concentration(rows);
+    var box = byId("concentration");
+    box.hidden = result.partners < 2;
+    if (result.partners < 2) return;
+    function share(number) {
+      var found = null;
+      result.top.forEach(function (entry) {
+        if (entry.count === number) found = entry;
+      });
+      return found;
+    }
+    byId("concentration-1").textContent = percent(result.largest.share);
+    [3, 5].forEach(function (number) {
+      var entry = share(number);
+      byId("concentration-" + number + "-box").hidden = !entry || result.partners <= number;
+      if (entry) byId("concentration-" + number).textContent = percent(entry.share);
+    });
+    byId("concentration-half").textContent = count.format(result.half) + " of " + count.format(result.partners);
+    byId("concentration-note").textContent =
+      (String(result.largest.partner || "").trim() || "A partner with no name") +
+      " gets " + money(result.largest.payout) + ", " + percent(result.largest.share) + " of the " + money(result.total) + " in payouts above zero. " +
+      "The largest " + plural(result.half, "partner") + (result.half === 1 ? " gets" : " get") + " at least half of it. " +
+      "Rows with the same partner name count as one partner. A payout of zero or below is left out.";
+  }
+
   function clearPrevious() {
     state.previous = null;
     showError(byId("previous-error"), "");
@@ -1256,6 +1283,7 @@
     var ledgerReport = ledger ? RevShare.ledgerReport(ledger, batch, options) : null;
     state.batch = { current: batch, proposed: proposed, ledger: ledgerReport };
     renderLedger(ledgerReport);
+    renderConcentration(batch.rows);
 
     var totals = batch.totals;
     byId("batch-partners").textContent = count.format(totals.partners);

@@ -127,6 +127,18 @@
       if (left > 0) applied += ", " + format.count(left) + (left === 1 ? " line" : " lines") + " not applied";
       lines.push(item("Adjustments file", applied));
     }
+    // How much of the payouts the largest partners get.
+    var spread = RevShare.concentration(batch.rows);
+    if (spread.partners >= 2) {
+      var shares = spread.top
+        .filter(function (entry) {
+          return entry.count < spread.partners;
+        })
+        .map(function (entry) {
+          return (entry.count === 1 ? "the largest partner gets " : "the largest " + entry.count + " get ") + format.percent(entry.share);
+        });
+      lines.push(item("Payout concentration", shares.join(", ") + " of the payouts above zero"));
+    }
 
     // Largest payout first. Partners with the same payout keep the file's order.
     var ranked = batch.rows

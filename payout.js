@@ -1088,6 +1088,59 @@
     return report;
   }
 
+  // How much of the total payout goes to the few largest partners.
+  // rows: batch().rows. Payouts of the same partner name are added first,
+  // so a partner on several rows counts once. Only payouts above zero
+  // count: a payout of zero or below is not part of the total here.
+  // Returns { partners, total, largest, top, half }.
+  // partners counts the partners with a payout above zero and total adds
+  // those payouts up. largest is { partner, payout, share } with share as a
+  // percent of total, or null when there is none. top holds
+  // { count, payout, share } for the largest 1, 3, and 5 partners, leaving
+  // out a count the file does not reach. half is how many of the largest
+  // partners it takes to reach half of total.
+  var TOP_COUNTS = [1, 3, 5];
+  function concentration(rows) {
+    var groups = [];
+    var byKey = new Map();
+    rows.forEach(function (row) {
+      var key = partnerKey(row.partner);
+      var group = key === "" ? undefined : byKey.get(key);
+      if (!group) {
+        group = { partner: row.partner, payout: 0, index: groups.length };
+        groups.push(group);
+        if (key !== "") byKey.set(key, group);
+      }
+      group.payout += row.result.payout;
+    });
+    var paid = groups
+      .filter(function (group) {
+        return group.payout >= ZERO;
+      })
+      .sort(function (a, b) {
+        return b.payout - a.payout || a.index - b.index;
+      });
+    var total = 0;
+    paid.forEach(function (group) {
+      total += group.payout;
+    });
+    var top = [];
+    var running = 0;
+    var half = 0;
+    paid.forEach(function (group, position) {
+      running += group.payout;
+      if (half === 0 && running >= total / 2) half = position + 1;
+      if (TOP_COUNTS.indexOf(position + 1) !== -1) top.push({ count: position + 1, payout: running, share: (running / total) * 100 });
+    });
+    return {
+      partners: paid.length,
+      total: total,
+      largest: paid.length ? { partner: paid[0].partner, payout: paid[0].payout, share: (paid[0].payout / total) * 100 } : null,
+      top: top,
+      half: half,
+    };
+  }
+
   // The lines of one partner's statement, as numbers. The page puts the
   // words around them.
   // row: one entry of batch().rows.
@@ -1330,6 +1383,7 @@
     comparePeriods: comparePeriods,
     applyLedger: applyLedger,
     ledgerReport: ledgerReport,
+    concentration: concentration,
     MAX_NOTE: MAX_NOTE,
     parseAmount: parseAmount,
     MAX_RATE: MAX_RATE,
