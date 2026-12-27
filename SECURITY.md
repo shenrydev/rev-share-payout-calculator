@@ -12,6 +12,7 @@ Deal terms and partner revenue are confidential. This tool is built so that neit
 - Nothing is saved, on a server or in your browser. Reload the page and your deal and file are gone from it.
 - All three downloads are built in your browser and saved straight to your device.
 - A second file, loaded to compare with last period, is read by your browser the same way. It is never uploaded.
+- A file of adjustments is read by your browser the same way. It is never uploaded, and it adds no download.
 - No exchange rate is fetched or built in. The only rates are the ones you type, and they are gone when you reload the page.
 - A partner statement is shown in the same page. It opens no new window and is not stored. Printing it uses your browser's own print dialog.
 - Printing every statement at once works the same way. The statements are laid out in the same page and the stylesheet puts each partner on its own page. No new window, no file, no library.
@@ -42,6 +43,7 @@ You can also download the repo, turn off your internet connection, and open `ind
 | A currency cell that holds script, markup, or a formula | A currency is used only when the cell is exactly three letters. Anything else skips the row, and the reason never repeats the text. A rate is read only from the fields on the page, never from the file. |
 | An adjustment or a refund that holds a formula | It is read by the same strict amount reader as revenue. Anything that is not a plain amount skips the row. A negative amount is written to a download as a number, not as text a spreadsheet could run. |
 | A hold or withholding cell that holds script, markup, or a formula | A hold is used only when the cell is one of a few fixed words for yes or no. A withholding rate is read by the same strict reader as every other rate. Anything else skips the row, and the reason never repeats the text. The download writes the hold as `Yes` or `No` and the rest as numbers. |
+| An adjustments file with hostile content | It goes through the same reader, the same 20 MB and 50,000 row limits, and the same plain-text display. An amount is read by the same strict amount reader as revenue, and a line whose amount is not a plain amount is not applied. The reason for a line that is not applied is fixed text and never repeats a cell. A reason from the file is kept as one line of at most 80 characters, shown as plain text, and goes through the formula guard in the statements download. A statement spells out at most 10 lines. |
 | A rate that is zero, negative, not a number, or absurdly large | It is not used. The field shows an error and rows in that currency are skipped and listed. |
 | A second file with hostile content | Last period's file goes through the same reader, the same 20 MB and 50,000 row limits, and the same plain-text display as the first. |
 | A partner statement built from your numbers | It is built node by node in a section of the same page. No new window, no markup strings, no storage, no images. Printing hides the rest of the page with the stylesheet. |

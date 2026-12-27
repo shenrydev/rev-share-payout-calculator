@@ -26,6 +26,8 @@ Everything runs in your browser. Your deal terms and partner revenue are never u
 - **Compares two periods:** load last period's file next to this one. See each partner's change in gross revenue and payout, as an amount and a percent, plus new partners and partners that dropped out.
 - **Converts a currency per partner:** the CSV can carry a three-letter currency code per row. You type the rate for each code. No rate is looked up or built in.
 - **Handles refunds and clawbacks:** revenue below zero and an adjustment column lower a payout. A payout that ends below zero is not paid and is carried forward as a negative balance.
+- **Takes adjustments from a second file:** load a small CSV of partner, amount, and reason. Each line is added to that partner's payout, listed on the statement with its reason, and a line that names no partner in the file is reported, not applied.
+- **Shows payout concentration:** the share of the payouts that goes to the largest partner, the largest 3, and the largest 5, and how many partners get half.
 - **Holds a payment back:** mark a partner on hold in the CSV. Nothing is paid to that partner this period, and the amount is carried forward and shown as "Held, payment on hold".
 - **Works out withholding:** a percent held back from what is paid now, per partner from a CSV column or as a default typed on the page. It gets its own line on the statement and its own columns in the download. This is arithmetic only. It is not tax advice.
 - **Reports bad rows:** a row with a value it cannot use is skipped and listed with its row number and the reason. So is a partner whose rows carry different terms.
@@ -35,7 +37,7 @@ Everything runs in your browser. Your deal terms and partner revenue are never u
 - **Copies a summary:** one click gives you plain text for an email or a deal note.
 - **Copies a summary as Markdown:** one button puts the deal, or the whole partner file, on the clipboard as Markdown for a ticket, a doc, or a chat: the terms, the totals, holds, withholding, and a table of the top 20 partners by payout.
 
-Press **Try it with sample data** on the page to see the partner list work on made-up partners first. The sample has partners with their own terms, one with its own tiers, one split over two rows, two paid in other currencies, one with a clawback, one on hold, one with withholding, and two rows that are skipped. **Try it with a sample last period** then loads a made-up payouts file to compare with. [What the sample shows](#what-the-sample-shows) has the numbers.
+Press **Try it with sample data** on the page to see the partner list work on made-up partners first. The sample has partners with their own terms, one with its own tiers, one split over two rows, two paid in other currencies, one with a clawback, one on hold, one with withholding, and two rows that are skipped. **Try it with sample adjustments** loads a made-up adjustments file on top of it. **Try it with a sample last period** then loads a made-up payouts file to compare with. [What the sample shows](#what-the-sample-shows) has the numbers.
 
 ## Use it
 
@@ -300,6 +302,44 @@ Withholding is a percent held back from a payment. **This is arithmetic only. It
 
 Example from the sample file: Summit Row Coupons has a $3,431.40 payout and `10%` in the Withholding % column. $343.14 is withheld and $3,088.26 is paid after withholding.
 
+#### Adjustments from a second file
+
+Clawbacks and bonuses often live in their own list, not in the revenue file. Under **Adjustments from a second file**, choose a CSV with one adjustment per line.
+
+| Column | What it holds |
+|---|---|
+| Partner name | Matched to the partner file by name, ignoring letter case and spaces at either end. |
+| Amount | Negative for a clawback, positive for an addition. Read by the same strict amount reader as revenue. |
+| Reason | Optional. Kept as one line of up to 80 characters. |
+
+The page guesses the three columns from the headers and you can change each one.
+
+- Each amount is added to the partner's adjustment, exactly as if it had been in the **Adjustment column** of the partner file. The math is the same: after the guarantee, before the cap, and a payout that ends below zero is not paid and is carried forward as a negative balance.
+- A partner can have several lines. They are added up, and an amount in the adjustment column is added to them too.
+- The amount is in the currency of the partner's first row in the partner file. It is converted at the rate you typed for that currency.
+- When each row is its own payout, the amount goes to the first row with that partner name, once.
+- A line is not applied, and changes no payout, when it names no partner in the partner file, has no partner name, has an amount that is not a number, or names a partner that was skipped. Each of these is listed with its line number and the reason. The line for a partner that is not in the file also shows the amount, so you can see what is left to collect or pay.
+- The page shows how many lines were applied, what they added, what they took off, and how many were not applied.
+- The statement's **Adjustment** line spells out up to 10 lines from the adjustments file, each with its amount and reason. The statements download carries the same text.
+- In the payouts download the amounts are part of **Adjustment applied**. No column is added.
+- The Markdown summary gets one line for the adjustments file.
+- **Remove adjustments** takes the file away again, and the payouts go back to what the partner file gives on its own.
+
+Example from the sample files, with the rates above typed in: 7 lines, 4 applied to 3 payouts. They add $465.00 and take off $1,335.50, so the total payout goes from $99,971.29 to $99,100.79. Northgate Deals has two lines, -$1,250.00 and +$300.00, and its payout goes from $17,598.89 to $16,648.89. Wren Hollow Journal gets EUR 150.00, which is $165.00 at 1.1. Three lines are not applied: one for a partner that is not in the file (-$40.00), one for a partner whose row is skipped, and one with an amount that is not a number.
+
+#### Payout concentration
+
+Under the totals, **Payout concentration** shows how much of the payouts goes to a few partners.
+
+- **Largest partner**, **Largest 3 partners**, and **Largest 5 partners** are each a percent of the payouts above zero.
+- **Partners that get half** is the fewest of the largest partners whose payouts reach half of that total.
+- Rows with the same partner name count as one partner, whichever way rows are handled. A row with no name counts on its own.
+- A payout of zero or below is left out of the total and of the count. The payout is this period's payout, before any balance, hold, or withholding.
+- The block shows when at least two partners have a payout above zero. A count the file does not reach is not shown.
+- The Markdown summary gets one line with the same shares.
+
+Example from the sample file, with the rates above typed in: 16 partners have a payout above zero, $100,171.29 in all. Harbor Pine Media gets $25,000.00, which is 25%. The largest 3 get 58.8%, the largest 5 get 82.5%, and 3 partners get half.
+
 #### Compare with last period
 
 Under the partner table, **Compare with last period** takes a second CSV. It can be either of these.
@@ -455,14 +495,14 @@ node --test
 | File | What it is |
 |---|---|
 | `index.html` | The page |
-| `payout.js` | The revenue share math: tiers, guarantee, cap, threshold, held and negative balances, refunds and clawbacks, payment holds, withholding, currency conversion, terms and tiers per partner, adding up rows, statement lines, the comparison of two deals and of two periods, break-even, and the chart series |
+| `payout.js` | The revenue share math: tiers, guarantee, cap, threshold, held and negative balances, refunds and clawbacks, payment holds, withholding, currency conversion, terms and tiers per partner, adding up rows, an adjustments file, payout concentration, statement lines, the comparison of two deals and of two periods, break-even, and the chart series |
 | `csv.js` | Reads and writes CSV, with no dependencies |
 | `app.js` | Connects the page to the math |
 | `summary.js` | Builds the Markdown summaries and escapes every value in them |
-| `sample.js` | Made-up partners for the sample buttons: this period's partner file and last period's payouts file |
+| `sample.js` | Made-up partners for the sample buttons: this period's partner file, an adjustments file, and last period's payouts file |
 | `guard.js` | Keeps the page hidden if another site tries to embed it |
 | `style.css` | Styles, light and dark |
-| `test/` | Tests for the math, the clawback rules, holds and withholding, currency conversion, the period comparison, the CSV reader, the sample files' numbers, the Markdown summaries, and the security promises |
+| `test/` | Tests for the math, the clawback rules, holds and withholding, currency conversion, the period comparison, the adjustments file, payout concentration, the CSV reader, the sample files' numbers, the Markdown summaries, and the security promises |
 
 ## Want payouts that run themselves?
 
@@ -475,16 +515,17 @@ More tools in this series: [Speed-to-Lead Calculator](https://github.com/shenryd
 
 ## More free GTM tools
 
-This is one of seven open source tools in the same series. Each one is free, has no signup, and keeps your data on your machine.
+This is one of eight open source tools in the same series. Each one is free, has no signup, and keeps your data on your machine.
 
 | Tool | What it does | Code |
 |---|---|---|
 | [Speed-to-Lead Calculator](https://seankhenry.com/tools/speed-to-lead-calculator) | How fast your team answers new leads, and what the delay costs. Runs in the browser. | [Source](https://github.com/shenrydev/speed-to-lead-calculator) |
 | [CRM Dedupe Auditor](https://seankhenry.com/tools/crm-dedupe-auditor) | Finds likely duplicate records in a CRM export and says why each pair matched. Runs in the browser. | [Source](https://github.com/shenrydev/crm-dedupe-auditor) |
 | [Dedupe CLI](https://seankhenry.com/tools/dedupe-cli) | The duplicate finder as a terminal command, with merge plans and cleaned files. | [Source](https://github.com/shenrydev/Dedupe-CLI) |
-| [GTM Agent Skills](https://seankhenry.com/tools/gtm-agent-skills) | Ten skills that teach a coding agent common RevOps jobs. | [Source](https://github.com/shenrydev/gtm-agent-skills) |
-| [GTM MCP Server](https://seankhenry.com/tools/gtm-mcp-server) | A read-only local MCP server with ten tools for CRM exports. | [Source](https://github.com/shenrydev/GTMMCPserver) |
+| [GTM Agent Skills](https://seankhenry.com/tools/gtm-agent-skills) | Twelve skills that teach a coding agent common RevOps jobs. | [Source](https://github.com/shenrydev/gtm-agent-skills) |
+| [GTM MCP Server](https://seankhenry.com/tools/gtm-mcp-server) | A read-only local MCP server with thirteen tools for CRM exports. | [Source](https://github.com/shenrydev/GTMMCPserver) |
 | [RevOps Plugin for Claude Code](https://seankhenry.com/tools/revops-plugin) | The skills, an analyst agent and the server in one install. | [Source](https://github.com/shenrydev/RevOpspluginforClaudeCode) |
+| [Awesome GTM Engineering](https://seankhenry.com/tools/awesome-gtm-engineering) | A curated list of open source GTM tools, with the license on every entry. | [Source](https://github.com/shenrydev/awesome-gtm-engineering) |
 
 Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
