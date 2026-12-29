@@ -351,7 +351,7 @@ There are three ways to give the assumption. You can use more than one.
 
 | Where | What it holds | Example |
 |---|---|---|
-| **Expected change in revenue (%)**, typed on the page | One percent for every partner. `0` keeps this period's revenue. Blank means none. | `10` or `-5` |
+| **Expected change in revenue (%)**, typed on the page | One percent for every partner. `0` keeps this period's revenue. Blank means none. A leading plus sign is fine. | `10`, `+10%` or `-5` |
 | **Expected change column (%)** | A percent for that row. A blank cell uses the percent typed on the page. | `12.5%` |
 | **Next period revenue column** | The revenue you expect from that row, in the row's own currency. It is used in place of a percent. | `$52,000` |
 

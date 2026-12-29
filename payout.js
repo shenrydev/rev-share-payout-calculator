@@ -1381,7 +1381,7 @@
   // The largest growth a next period estimate takes, in percent.
   var MAX_GROWTH = 1000;
 
-  // Reads an expected change in revenue, in percent: "10", "10%", "-5%".
+  // Reads an expected change in revenue, in percent: "10", "10%", "+10%", "-5%".
   // It runs from minus 100, where revenue stops, to MAX_GROWTH. A value
   // between 0 and 1 with no percent sign could be a fraction, so it is
   // refused, as it is for a rate.
@@ -1391,7 +1391,9 @@
     var text = cell === null || cell === undefined ? "" : String(cell).trim();
     if (text === "") return { blank: true };
     var hasSign = /%$/.test(text);
-    var value = parseAmount(text.replace(/\s*%$/, ""));
+    // One plus right before the number is taken, since the page writes a
+    // change as +10%. Anything else after a plus is not a number.
+    var value = parseAmount(text.replace(/\s*%$/, "").replace(/^\+(?=[\d.])/, ""));
     if (isNaN(value)) return { error: "the expected change is not a number" };
     if (!hasSign && value !== 0 && Math.abs(value) < 1) {
       return { error: "the expected change could be a fraction. Write 5 for 5%, or add a percent sign if you mean under 1%" };

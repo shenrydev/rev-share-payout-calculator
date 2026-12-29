@@ -68,7 +68,7 @@ test("an expected change that could be a fraction, or is out of range, is refuse
   assert.equal(readGrowth("-100.01%").error, fixed[2]);
   assert.equal(readGrowth("1000.5").error, fixed[3]);
   assert.equal(readGrowth("1e3").error, fixed[0]);
-  const hostile = ['=HYPERLINK("x")', "+10", "+1+1", "@SUM(A1)", "<script>alert(1)</script>", "10%; =1+1", "10\n=1+1", "__proto__", "constructor", "ten", "10%%", "Infinity", "NaN", "0x10", "--5"];
+  const hostile = ['=HYPERLINK("x")', "+1+1", "+=10", "++10", "@SUM(A1)", "<script>alert(1)</script>", "10%; =1+1", "10\n=1+1", "__proto__", "constructor", "ten", "10%%", "Infinity", "NaN", "0x10", "--5"];
   for (const cell of hostile) {
     const out = readGrowth(cell);
     assert.ok(fixed.includes(out.error), cell);
@@ -574,4 +574,26 @@ test("an amount that comes to minus zero is written as zero, on the page and in 
   };
   const input = { deal: flat, batch: current, fileName: "partners.csv", forecast: next };
   assert.doesNotMatch(batchMarkdown(input, format), /-\$0(?![.\d])/);
+});
+
+test("an expected change takes one leading plus sign, the way the page writes a change", () => {
+  assert.deepEqual(readGrowth("+10"), { value: 10 });
+  assert.deepEqual(readGrowth("+10%"), { value: 10 });
+  assert.deepEqual(readGrowth(" +12.5 % "), { value: 12.5 });
+  assert.deepEqual(readGrowth("+0"), { value: 0 });
+  assert.deepEqual(readGrowth("+0.5%"), { value: 0.5 });
+  assert.deepEqual(readGrowth("+1,000"), { value: 1000 });
+  // The same limits hold with a plus.
+  assert.equal(readGrowth("+0.5").error, "the expected change could be a fraction. Write 5 for 5%, or add a percent sign if you mean under 1%");
+  assert.equal(readGrowth("+1000.5").error, "the expected change is over 1000%");
+  // One plus, right before the number, and nothing else.
+  for (const cell of ["++10", "+-10", "-+10", "+(10)", "+ 10", "+", "+%", "+1+1", "10+", "+ten", "+=10", "+$10", "+1e3"]) {
+    assert.equal(readGrowth(cell).error, "the expected change is not a number", cell);
+    assert.equal(readGrowth(cell).value, undefined);
+  }
+  // A row with a plus in its cell is estimated like one without.
+  const plus = estimate(flat, [{ partner: "Alder Row", gross: 10000, growth: "+10%" }], { growth: 0 }).next;
+  assert.equal(cents(plus.rows[0].next.gross), 11000);
+  assert.deepEqual(plus.rows[0].basis, { kind: "file", percent: 10 });
+  assert.equal(plus.problems.length, 0);
 });
