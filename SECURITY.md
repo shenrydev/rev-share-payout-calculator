@@ -13,6 +13,7 @@ Deal terms and partner revenue are confidential. This tool is built so that neit
 - All three downloads are built in your browser and saved straight to your device.
 - A second file, loaded to compare with last period, is read by your browser the same way. It is never uploaded.
 - A file of adjustments is read by your browser the same way. It is never uploaded, and it adds no download.
+- A next period estimate is arithmetic on the numbers already in the page and a change you give. Nothing is looked up, no trend is fitted, and it adds no download.
 - No exchange rate is fetched or built in. The only rates are the ones you type, and they are gone when you reload the page.
 - A partner statement is shown in the same page. It opens no new window and is not stored. Printing it uses your browser's own print dialog.
 - Printing every statement at once works the same way. The statements are laid out in the same page and the stylesheet puts each partner on its own page. No new window, no file, no library.
@@ -44,6 +45,7 @@ You can also download the repo, turn off your internet connection, and open `ind
 | An adjustment or a refund that holds a formula | It is read by the same strict amount reader as revenue. Anything that is not a plain amount skips the row. A negative amount is written to a download as a number, not as text a spreadsheet could run. |
 | A hold or withholding cell that holds script, markup, or a formula | A hold is used only when the cell is one of a few fixed words for yes or no. A withholding rate is read by the same strict reader as every other rate. Anything else skips the row, and the reason never repeats the text. The download writes the hold as `Yes` or `No` and the rest as numbers. |
 | An adjustments file with hostile content | It goes through the same reader, the same 20 MB and 50,000 row limits, and the same plain-text display. An amount is read by the same strict amount reader as revenue, and a line whose amount is not a plain amount is not applied. The reason for a line that is not applied is fixed text and never repeats a cell. A reason from the file is kept as one line of at most 80 characters, shown as plain text, and goes through the formula guard in the statements download. A statement spells out at most 10 lines. |
+| A cell for the next period estimate, an expected change or next period revenue, that holds script, markup, or a formula | The percent is read by a strict reader that accepts a plain number from -100 to 1,000 and refuses a bare fraction. The amount is read by the same strict amount reader as revenue. Anything else gives that partner no estimate, and the reason is fixed text that never repeats the cell. This period's payouts never read these cells. The download writes the assumption as fixed words and numbers, and the estimate as numbers. |
 | A rate that is zero, negative, not a number, or absurdly large | It is not used. The field shows an error and rows in that currency are skipped and listed. |
 | A second file with hostile content | Last period's file goes through the same reader, the same 20 MB and 50,000 row limits, and the same plain-text display as the first. |
 | A partner statement built from your numbers | It is built node by node in a section of the same page. No new window, no markup strings, no storage, no images. Printing hides the rest of the page with the stylesheet. |
@@ -67,6 +69,7 @@ Tests in `test/security.test.js` check these on every change, so a later edit ca
 - A statement is an estimate, not an invoice. It carries no payment details, and the tool cannot send it to anyone.
 - The statements download for tens of thousands of partners is a large file. The browser builds it in memory.
 - The leading `'` added to formula-like partner names is visible in some spreadsheet apps.
+- A next period estimate is only as good as the change you type. The page cannot check it, and it is labelled as an estimate wherever it is shown or written.
 - This is a planning tool. Check its output against your contract before you pay anyone.
 
 ## Supply chain

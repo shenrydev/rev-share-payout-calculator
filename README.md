@@ -28,6 +28,7 @@ Everything runs in your browser. Your deal terms and partner revenue are never u
 - **Handles refunds and clawbacks:** revenue below zero and an adjustment column lower a payout. A payout that ends below zero is not paid and is carried forward as a negative balance.
 - **Takes adjustments from a second file:** load a small CSV of partner, amount, and reason. Each line is added to that partner's payout, listed on the statement with its reason, and a line that names no partner in the file is reported, not applied.
 - **Shows payout concentration:** the share of the payouts that goes to the largest partner, the largest 3, and the largest 5, and how many partners get half.
+- **Estimates the next period:** type the change in revenue you expect, as one percent for every partner, a percent per partner in the file, or next period's revenue in the file. Each partner's estimated next payout is worked out under the same rules and shown next to this period's. It is your assumption run through the math, labelled as an estimate everywhere it appears.
 - **Holds a payment back:** mark a partner on hold in the CSV. Nothing is paid to that partner this period, and the amount is carried forward and shown as "Held, payment on hold".
 - **Works out withholding:** a percent held back from what is paid now, per partner from a CSV column or as a default typed on the page. It gets its own line on the statement and its own columns in the download. This is arithmetic only. It is not tax advice.
 - **Reports bad rows:** a row with a value it cannot use is skipped and listed with its row number and the reason. So is a partner whose rows carry different terms.
@@ -67,6 +68,8 @@ There are two **Copy summary as Markdown** buttons.
 
 - Under **Results**, the button copies the one deal on the page: its terms, gross and net revenue, the payout, what is paid now, and what you keep. With a proposed deal on, that deal and the change are added.
 - Under the partner file's totals, the button copies the whole file: the terms on the page, the file name, partners, gross revenue, total payout, what you keep, paid now, and the balance carried forward. Partners on hold and the amount carried for them get a line. When withholding is used, so do the amount withheld and the amount paid after withholding, with the note that it is arithmetic only, not tax advice. A table lists the 20 partners with the largest payouts, and one line counts the rest.
+
+With a [next period estimate](#estimate-the-next-period) on, the file's summary gets a **Next period estimate** section: the line that says it is an estimate from your own assumption, what the assumption is, and gross revenue, total payout, and paid now for this period and the next side by side. The partner table gets two more columns, **Assumption** and **Payout, next period (estimate)**.
 
 The figures are the ones on the page, written the same way. The page shows "Copied." when the text is on the clipboard. If the browser has no clipboard or refuses, the text appears in a read-only box, already selected, so you can copy it by hand.
 
@@ -340,6 +343,40 @@ Under the totals, **Payout concentration** shows how much of the payouts goes to
 
 Example from the sample file, with the rates above typed in: 16 partners have a payout above zero, $100,171.29 in all. Harbor Pine Media gets $25,000.00, which is 25%. The largest 3 get 58.8%, the largest 5 get 82.5%, and 3 partners get half.
 
+#### Estimate the next period
+
+Under the partner table, **Estimate the next period** works out what each partner would be paid next period if revenue changes the way you expect. It is your own assumption run through the same math. The page does not look at any trend and predicts nothing.
+
+There are three ways to give the assumption. You can use more than one.
+
+| Where | What it holds | Example |
+|---|---|---|
+| **Expected change in revenue (%)**, typed on the page | One percent for every partner. `0` keeps this period's revenue. Blank means none. | `10` or `-5` |
+| **Expected change column (%)** | A percent for that row. A blank cell uses the percent typed on the page. | `12.5%` |
+| **Next period revenue column** | The revenue you expect from that row, in the row's own currency. It is used in place of a percent. | `$52,000` |
+
+- The estimate is off until you give an assumption: a percent typed on the page, or one of the two columns picked.
+- For each row, next period revenue in the file wins, then a percent in the file, then the percent on the page. With nothing typed on the page, a row with neither cell keeps this period's revenue.
+- A percent runs from -100 to 1,000. A value between 0 and 1 with no percent sign, such as `0.1`, could be a fraction, so it is refused. Write `10` for 10%, or `0.1%` if you mean under 1%.
+- The rules are this period's: the same share rate or tiers, deductions, guarantee, cap, threshold, and withholding rate for each partner, the same rates between currencies, and the same choice for rows of the same partner.
+- The balance each partner carries out of this period comes in, held or negative. A balance held under the threshold is paid next period if the total clears it. A negative balance left by a clawback comes off first. A balance in the file is not used a second time.
+- A hold is for one period, so the estimate takes it as released and pays what it carried.
+- Adjustments are one-off. An amount in the adjustment column or in an adjustments file is not repeated. Refunds are part of revenue and change with it.
+- The page shows the total payout and paid now for this period and the next, and a table with one row per partner: the assumption, gross revenue, payout, and paid now on both sides, the change in payout, and the status next period. Every next period heading ends in "(estimate)", and a line above the numbers says it is an estimate from your own assumption.
+- Paid now is before withholding, on both sides.
+- A partner with a cell that cannot be used, such as text in the expected change column, has no estimate. It is listed with the reason and left out of both sides of the totals, so the two sides always cover the same partners. This period's payouts do not change.
+- A row skipped this period has no estimate either.
+- The columns are picked for you only when the header is plainly one of them: `Growth`, `Expected growth`, `Change`, or `Expected change`, with or without `%`, for the percent, and `Next period revenue`, `Next revenue`, `Expected revenue`, or `Forecast revenue` for the amount. A column picked as next period revenue is never guessed to be this period's revenue.
+- The payouts download gets five more columns at the end while the estimate is on. See [The download](#the-download).
+
+Example from the sample file, with the rates above typed in and `10` typed as the expected change: the 19 payouts go from $337,216.50 to $370,938.15 of gross revenue. The total payout goes from $99,971.29 to an estimated $107,788.42, up $7,817.13 (7.8%), and paid now goes from $98,932.94 to an estimated $108,857.27.
+
+- Harbor Pine Media is at its $25,000 cap and Copperline Creators is at its $10,000 guarantee. Both are estimated at the same payout.
+- Sable Creek Studio has its own tiers. Its payout goes from $16,268.00 to an estimated $18,494.80, up 13.7% on 10% more revenue, because the added revenue is all in its 40% tier.
+- Old Mill Weekly is held under its $1,000 threshold this period. Next period its estimated $987.53 payout and the $897.75 it carries make $1,885.28, which is paid.
+- Bramble Quay Deals ends this period at -$200.00 after a clawback. The clawback is not repeated, so its estimated payout is its $500 guarantee, and $300.00 is paid after the negative balance.
+- With `0` typed, the estimated total payout is $100,671.29, which is $700.00 more than this period because that clawback is not repeated. With `-20` typed it is $84,380.63.
+
 #### Compare with last period
 
 Under the partner table, **Compare with last period** takes a second CSV. It can be either of these.
@@ -403,16 +440,17 @@ Each row of the partner table has a **Statement** button. It opens a plain state
 
 #### The download
 
-`partner-payouts.csv` has one row per partner with these columns: Partner, Gross revenue, Deductions, Net revenue, Payout, Held balance in, Paid now, Held, Balance to carry forward, Effective rate %, Status, Share type, Share rate %, Tiers, Deductions %, Minimum guarantee, Cap, Payout threshold, Terms from the file. When rows are added up it also has Rows added up. With the comparison on it also has Proposed payout and Change. Six columns always follow: Refunds, Clawback from refunds, Adjustment applied, Original currency, Original gross revenue, and Rate used. Four more come last: Payment on hold, Withholding %, Withheld, and Paid after withholding. New columns are only ever added at the end.
+`partner-payouts.csv` has one row per partner with these columns: Partner, Gross revenue, Deductions, Net revenue, Payout, Held balance in, Paid now, Held, Balance to carry forward, Effective rate %, Status, Share type, Share rate %, Tiers, Deductions %, Minimum guarantee, Cap, Payout threshold, Terms from the file. When rows are added up it also has Rows added up. With the comparison on it also has Proposed payout and Change. Six columns always follow: Refunds, Clawback from refunds, Adjustment applied, Original currency, Original gross revenue, and Rate used. Four more follow: Payment on hold, Withholding %, Withheld, and Paid after withholding. While a next period estimate is on, five more come last: Next period assumption, Estimated next period gross revenue, Estimated next period payout, Estimated next period paid now, and Estimated next period balance to carry forward. New columns are only ever added at the end.
 
 - Every amount is in the reporting currency except **Original gross revenue**, which is what the file gave in **Original currency**. A partner with rows in more than one currency says `Mixed` there.
 - **Gross revenue** is after refunds. **Refunds** is the part that was refunds. **Clawback from refunds** is what they took off the share.
 - **Balance to carry forward** is above zero for a held balance and below zero for a negative balance. It includes what a hold stopped.
 - **Payment on hold** is `Yes` or `No`. **Paid now** is before withholding, and **Paid after withholding** is Paid now minus **Withheld**.
+- **Next period assumption** says what the estimate is based on, such as `Change of +10%, typed on the page`, `Change of -5%, from the file`, or `Revenue from the file`. A partner with no estimate says `No estimate` and its four estimate columns are blank.
 
 Tiers are written in the form the page reads, such as `20% to 10000; 30% to 50000; 40% above (marginal)`, so the file reads back the same way.
 
-To build next month's file, keep **Balance to carry forward** next to each partner and put in the new revenue. The page picks that column as the held balance. If you upload the download as it is, the page also reads its terms columns as each partner's own terms. Set those pickers to **Not in the file** if you want the deal on the page to apply. The page does not pick the download's Adjustment applied or Original currency columns, so last period's clawback is not taken twice and nothing is converted twice. It does not pick Payment on hold either. It does pick Withholding %, as it picks the other terms columns.
+To build next month's file, keep **Balance to carry forward** next to each partner and put in the new revenue. The page picks that column as the held balance. If you upload the download as it is, the page also reads its terms columns as each partner's own terms. Set those pickers to **Not in the file** if you want the deal on the page to apply. The page does not pick the download's Adjustment applied or Original currency columns, so last period's clawback is not taken twice and nothing is converted twice. It does not pick Payment on hold either. It does pick Withholding %, as it picks the other terms columns. It never picks the estimate columns as an assumption or as revenue, so an estimate is not read back as a fact.
 
 #### What the sample shows
 
@@ -471,6 +509,11 @@ Compared with the sample last period, each row its own payout:
 - **Collect a negative balance.** A negative balance is carried forward and comes off later payouts. The page does not bill a partner or say how to recover the amount.
 - **Tie a refund to the sale it reverses.** A refund lowers this period's revenue. The page does not know which earlier period the sale was in or what rate it was paid at.
 - **Refunds or a negative balance in the one-deal form.** The form at the top takes revenue and a held balance of zero or more. Refunds, adjustments, and negative balances are read from a partner file.
+- **Predict revenue.** The next period estimate is your own assumption run through the payout rules. The page fits no trend, knows no seasonality, and gives no range or confidence.
+- **Estimate more than one period ahead.** The estimate is the next period only.
+- **Estimate in the one-deal form.** The estimate is for a partner file. For one deal, the chart shows the payout across revenue.
+- **Estimate under the proposed deal.** The estimate uses each partner's current terms.
+- **Guess at next period's adjustments or holds.** The estimate has no clawbacks or bonuses and takes every hold as released.
 - **Compare more than two periods.** The comparison is this period against one other file.
 - **Match renamed partners across periods.** A partner whose name changed shows as one that dropped out and one that is new.
 - **Tax or accounting treatment.** This is a planning tool. Withholding here is a percent you type, taken off a payment. It is not tax advice. The page does not know whether any withholding applies, at what rate, or how to report or pay over what was withheld. Check the output against your contract before you pay anyone.
@@ -495,14 +538,14 @@ node --test
 | File | What it is |
 |---|---|
 | `index.html` | The page |
-| `payout.js` | The revenue share math: tiers, guarantee, cap, threshold, held and negative balances, refunds and clawbacks, payment holds, withholding, currency conversion, terms and tiers per partner, adding up rows, an adjustments file, payout concentration, statement lines, the comparison of two deals and of two periods, break-even, and the chart series |
+| `payout.js` | The revenue share math: tiers, guarantee, cap, threshold, held and negative balances, refunds and clawbacks, payment holds, withholding, currency conversion, terms and tiers per partner, adding up rows, an adjustments file, payout concentration, the next period estimate, statement lines, the comparison of two deals and of two periods, break-even, and the chart series |
 | `csv.js` | Reads and writes CSV, with no dependencies |
 | `app.js` | Connects the page to the math |
 | `summary.js` | Builds the Markdown summaries and escapes every value in them |
 | `sample.js` | Made-up partners for the sample buttons: this period's partner file, an adjustments file, and last period's payouts file |
 | `guard.js` | Keeps the page hidden if another site tries to embed it |
 | `style.css` | Styles, light and dark |
-| `test/` | Tests for the math, the clawback rules, holds and withholding, currency conversion, the period comparison, the adjustments file, payout concentration, the CSV reader, the sample files' numbers, the Markdown summaries, and the security promises |
+| `test/` | Tests for the math, the clawback rules, holds and withholding, currency conversion, the period comparison, the adjustments file, payout concentration, the next period estimate, the CSV reader, the sample files' numbers, the Markdown summaries, and the security promises |
 
 ## Want payouts that run themselves?
 
