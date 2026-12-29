@@ -54,6 +54,8 @@
     return format.count(number) + (number === 1 ? " partner" : " partners");
   }
 
+  // Said wherever the next period estimate is written.
+  var ESTIMATE_NOTE = "An estimate from your own assumption about revenue. It is not a prediction, and nothing here is paid or promised.";
   var CLOSING = "An estimate from the Rev Share and Payout Calculator. Not accounting or tax advice.";
 
   // One deal at one revenue figure, as section 1 of the page shows it.
@@ -87,9 +89,11 @@
 
   // Every partner in a file: the terms in use, the totals the page shows, and
   // the partners with the largest payouts. `input` is
-  //   { deal, batch, fileName }
+  //   { deal, batch, fileName, ledger, forecast }
   // where deal is the page's deal with the default withholding rate and batch
-  // is what RevShare.batch returned.
+  // is what RevShare.batch returned. ledger and forecast are optional: what
+  // RevShare.ledgerReport and RevShare.forecast returned. With a forecast,
+  // format.basis(basis) gives the words for what an estimate is based on.
   function batchMarkdown(input, format) {
     var batch = input.batch;
     var totals = batch.totals;
@@ -149,9 +153,47 @@
         return b.row.result.payout - a.row.result.payout || a.index - b.index;
       });
     var top = ranked.slice(0, MAX_PARTNERS);
+    // The next period estimate, when the user gave an assumption. Every
+    // heading that holds one says it is an estimate.
+    var forecast = input.forecast;
+    var estimates = new Map();
+    if (forecast) {
+      forecast.rows.forEach(function (entry) {
+        estimates.set(entry.index, entry);
+      });
+      var signedMoney = function (value) {
+        return (value > 0 ? "+" : "") + format.money(value);
+      };
+      var now = forecast.totals.current;
+      var next = forecast.totals.next;
+      var kinds = { typed: 0, file: 0, page: 0, mixed: 0 };
+      var pageBasis = null;
+      forecast.rows.forEach(function (entry) {
+        kinds[entry.basis.kind]++;
+        if (entry.basis.kind === "page") pageBasis = entry.basis;
+      });
+      var basis = [];
+      if (kinds.page > 0) basis.push(people(format, kinds.page) + ": " + format.basis(pageBasis).toLowerCase());
+      if (kinds.file > 0) basis.push(people(format, kinds.file) + ": a change in percent from the file");
+      if (kinds.typed > 0) basis.push(people(format, kinds.typed) + ": next period revenue from the file");
+      if (kinds.mixed > 0) basis.push(people(format, kinds.mixed) + ": differs by row");
+      lines.push("", "### Next period estimate", "", ESTIMATE_NOTE, "");
+      lines.push(item("Assumption", basis.length > 0 ? basis.join("; ") : "none could be used"));
+      lines.push(item("Rules", "the same terms and rates as this period. Balances carried out of this period come in, holds are taken as released, and adjustments are not repeated"));
+      if (forecast.left > 0) lines.push(item("Partners with no estimate", format.count(forecast.left) + ", left out of both columns"));
+      lines.push("", tableLine(["", "This period", "Next period (estimate)", "Change (estimate)"]), "| --- | --- | --- | --- |");
+      [
+        ["Gross revenue", "gross"],
+        ["Total payout", "payout"],
+        ["Paid now", "payable"],
+      ].forEach(function (row) {
+        lines.push(tableLine([row[0], format.money(now[row[1]]), format.money(next[row[1]]), signedMoney(next[row[1]] - now[row[1]])]));
+      });
+    }
     if (top.length > 0) {
       var titles = ["Partner", "Gross revenue", "Payout", "Status", "Paid now"];
       if (withholding) titles.push("Withheld", "Paid after withholding");
+      if (forecast) titles.push("Assumption", "Payout, next period (estimate)");
       lines.push("", "### Top partners by payout", "", tableLine(titles));
       lines.push(
         "| " + titles.map(function () {
@@ -162,6 +204,10 @@
         var result = entry.row.result;
         var cells = [entry.row.partner, format.money(result.gross), format.money(result.payout), format.status(result), format.money(result.payable)];
         if (withholding) cells.push(format.money(result.withheld), format.money(RevShare.afterWithholding(result.payable, result.withheld)));
+        if (forecast) {
+          var estimate = estimates.get(entry.row.index);
+          cells.push(estimate ? format.basis(estimate.basis) : "No estimate", estimate ? format.money(estimate.next.payout) : "");
+        }
         lines.push(tableLine(cells));
       });
       var rest = ranked.length - top.length;
@@ -169,6 +215,7 @@
     }
     lines.push("");
     if (withholding) lines.push("Withholding is arithmetic only, not tax advice.", "");
+    if (forecast) lines.push("Next period figures are estimates from your own assumption. Paid now is before withholding.", "");
     lines.push(CLOSING);
     return lines.join("\n") + "\n";
   }
@@ -176,6 +223,7 @@
   var api = {
     MAX_VALUE: MAX_VALUE,
     MAX_PARTNERS: MAX_PARTNERS,
+    ESTIMATE_NOTE: ESTIMATE_NOTE,
     escapeMarkdown: escapeMarkdown,
     dealMarkdown: dealMarkdown,
     batchMarkdown: batchMarkdown,
