@@ -18,6 +18,9 @@
 //   8. Withholding, if there is a rate, is a percent of what is paid now. It
 //      is held back from the payment. This is arithmetic only.
 //
+// An estimate of the next period is these same steps run once more, on
+// revenue changed by what the user expects. See forecast.
+//
 // Money is never rounded on the way. Every step works on the full number and
 // the page rounds once, when it shows or writes an amount.
 
@@ -662,8 +665,10 @@
   // Returns { partner, gross, adjust, terms, faults, money }. money is null
   // for the reporting currency, or { code, rate, gross, adjust } with the
   // amounts as the file gave them.
+  // A row may come in with faults of its own, as the rows forecast builds do.
+  // They are kept.
   function convertRow(row, options) {
-    var out = { partner: row.partner, gross: row.gross, adjust: row.adjust === undefined ? 0 : row.adjust, terms: row.terms, faults: [], money: null };
+    var out = { partner: row.partner, gross: row.gross, adjust: row.adjust === undefined ? 0 : row.adjust, terms: row.terms, faults: (row.faults || []).slice(), money: null };
     var read = readCurrency(row.currency);
     if (read.error) out.faults.push(read.error);
     if (!read.code || read.code === reportingCode(options)) return out;
@@ -811,6 +816,9 @@
   // options.rates and options.reporting: see convertRow. Revenue and
   // adjustments are converted before anything is added up. Terms and
   // balances are always in the reporting currency.
+  // options.carried: only forecast sets it. A Map from a row's index to the
+  // balance that partner brings in. It takes the place of the balance in the
+  // file, and no hold is applied.
   // A row whose gross is not a usable number, whose currency has no rate, or
   // whose terms are not usable, is skipped, counted, and listed in problems
   // with the reason. When rows are added up, a partner is skipped whole, and
@@ -843,6 +851,7 @@
   //   partners with a withholding rate above zero, paid or not.
   function batch(deal, rows, options) {
     var combine = Boolean(options && options.combine);
+    var carried = options && options.carried instanceof Map ? options.carried : null;
     var totals = {
       gross: 0,
       net: 0,
@@ -898,6 +907,12 @@
       if (!combine || reasons.length === 0) {
         own = rowDeal(deal, row.terms);
         reasons = reasons.concat(own.errors);
+      }
+      // For an estimate of the next period, the balance is what this period
+      // carried, not what the file says, and this period's hold is over.
+      if (own && carried) {
+        own.balance = carried.has(index) ? carried.get(index) : 0;
+        own.hold = false;
       }
       if (reasons.length) {
         var problem = { index: index, partner: row.partner, reason: reasons.join(", ") };
@@ -1354,6 +1369,137 @@
     return { rows: rows, totals: totals, counts: counts, unnamed: { current: now.unnamed, previous: then.unnamed } };
   }
 
+  // The largest growth a next period estimate takes, in percent.
+  var MAX_GROWTH = 1000;
+
+  // Reads an expected change in revenue, in percent: "10", "10%", "-5%".
+  // It runs from minus 100, where revenue stops, to MAX_GROWTH. A value
+  // between 0 and 1 with no percent sign could be a fraction, so it is
+  // refused, as it is for a rate.
+  // Returns { blank }, { value }, or { error }. The error is fixed text and
+  // never repeats what the cell held.
+  function readGrowth(cell) {
+    var text = cell === null || cell === undefined ? "" : String(cell).trim();
+    if (text === "") return { blank: true };
+    var hasSign = /%$/.test(text);
+    var value = parseAmount(text.replace(/\s*%$/, ""));
+    if (isNaN(value)) return { error: "the expected change is not a number" };
+    if (!hasSign && value !== 0 && Math.abs(value) < 1) {
+      return { error: "the expected change could be a fraction. Write 5 for 5%, or add a percent sign if you mean under 1%" };
+    }
+    if (value < -100) return { error: "the expected change is below minus 100%" };
+    if (value > MAX_GROWTH) return { error: "the expected change is over " + MAX_GROWTH + "%" };
+    return { value: value };
+  }
+
+  // Estimates the next period's payouts from this period's rows and an
+  // expected change in revenue that the user gives. It is this period's math
+  // run once more on changed revenue, and nothing else: no trend is worked
+  // out and nothing is predicted.
+  // deal, rows, options: what batch was given for this period. A row may
+  //   also carry, as text from the file:
+  //     next: the revenue expected next period, in the row's own currency.
+  //     growth: the expected change in that row's revenue, in percent.
+  // current: what batch returned for this period.
+  // plan: { growth }. The change in percent for every row that has neither
+  //   of the two cells. Left out, it is 0, which means the same revenue.
+  // For each row, a next cell wins, then a growth cell, then plan.growth.
+  // The rules of the next period are the rules of this one: the same terms,
+  // tiers, guarantee, cap, threshold, withholding rate, currency rates, and
+  // the same choice for rows of the same partner. Three things move on:
+  //   The balance a partner brings in is what this period carried forward,
+  //   held or negative. A balance in the file is not used twice.
+  //   A hold is for one period, so no payment is on hold.
+  //   Adjustments, from the file or from an adjustments file, are one-off
+  //   and are not repeated. Refunds are part of revenue and change with it.
+  // Returns { rows, totals, problems, left }.
+  // rows: one per partner paid this period that can be estimated:
+  //   { partner, index, basis, current, next }. current and next are results
+  //   of calculate. basis is { kind, percent }: kind is "typed" for a next
+  //   cell, "file" for a growth cell, "page" for plan.growth, and "mixed"
+  //   when the rows of one partner do not share one.
+  // totals: { partners, current, next }, where each side is { gross, payout,
+  //   payable, carry, withheld } added up over rows, so the two sides cover
+  //   the same partners.
+  // problems: [{ index, partner, reason }] for partners paid this period
+  //   that have no estimate. left counts them.
+  function forecast(deal, rows, options, current, plan) {
+    var combine = Boolean(options && options.combine);
+    var overall = plan && isNumber(plan.growth) ? plan.growth : 0;
+    var first = new Map();
+    var bases = new Map();
+    var nextRows = rows.map(function (row, index) {
+      var faults = [];
+      var gross = row.gross;
+      var basis = { kind: "page", percent: overall };
+      var typed = row.next === null || row.next === undefined ? "" : String(row.next).trim();
+      if (typed !== "") {
+        var amount = parseAmount(typed);
+        if (usableGross(amount)) {
+          gross = amount;
+          basis = { kind: "typed", percent: null };
+        } else faults.push("the next period revenue is not a usable amount");
+      } else {
+        var read = readGrowth(row.growth);
+        if (read.error) faults.push(read.error);
+        else {
+          if (!read.blank) basis = { kind: "file", percent: read.value };
+          if (isNumber(gross)) gross = gross * (1 + basis.percent / 100);
+        }
+      }
+      // A row that was skipped for its adjustment stays skipped.
+      if (!usableAdjust(row.adjust)) faults.push("the adjustment is not a usable amount");
+      var key = combine ? partnerKey(row.partner) : "";
+      var owner = index;
+      if (key !== "") {
+        if (!first.has(key)) first.set(key, index);
+        owner = first.get(key);
+      }
+      var known = bases.get(owner);
+      if (!known) bases.set(owner, basis);
+      else if (known.kind !== basis.kind || known.percent !== basis.percent) bases.set(owner, { kind: "mixed", percent: null });
+      return { partner: row.partner, gross: gross, currency: row.currency, terms: row.terms, faults: faults };
+    });
+    var carried = new Map();
+    current.rows.forEach(function (item) {
+      carried.set(item.index, item.result.carry);
+    });
+    var later = batch(deal, nextRows, Object.assign({}, options, { carried: carried }));
+    var byIndex = new Map();
+    later.rows.forEach(function (item) {
+      byIndex.set(item.index, item);
+    });
+    var reasons = new Map();
+    later.problems.forEach(function (problem) {
+      reasons.set(problem.index, problem.reason);
+    });
+    function side() {
+      return { gross: 0, payout: 0, payable: 0, carry: 0, withheld: 0 };
+    }
+    function add(total, result) {
+      total.gross += result.gross;
+      total.payout += result.payout;
+      total.payable += result.payable;
+      total.carry += result.carry;
+      total.withheld += result.withheld;
+    }
+    var totals = { partners: 0, current: side(), next: side() };
+    var out = [];
+    var problems = [];
+    current.rows.forEach(function (item) {
+      var next = byIndex.get(item.index);
+      if (!next) {
+        problems.push({ index: item.index, partner: item.partner, reason: reasons.get(item.index) || "the next period could not be worked out" });
+        return;
+      }
+      out.push({ partner: item.partner, index: item.index, basis: bases.get(item.index), current: item.result, next: next.result });
+      totals.partners++;
+      add(totals.current, item.result);
+      add(totals.next, next.result);
+    });
+    return { rows: out, totals: totals, problems: problems, left: problems.length };
+  }
+
   // What is paid after withholding, as shown: the amount due to the cent less
   // the amount withheld to the cent. Shown amounts are each rounded, so the
   // paid figure is taken from the other two, and the three always agree.
@@ -1384,6 +1530,10 @@
     applyLedger: applyLedger,
     ledgerReport: ledgerReport,
     concentration: concentration,
+    percentChange: percentChange,
+    readGrowth: readGrowth,
+    forecast: forecast,
+    MAX_GROWTH: MAX_GROWTH,
     MAX_NOTE: MAX_NOTE,
     parseAmount: parseAmount,
     MAX_RATE: MAX_RATE,
