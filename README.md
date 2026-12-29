@@ -366,7 +366,7 @@ There are three ways to give the assumption. You can use more than one.
 - Paid now is before withholding, on both sides.
 - A partner with a cell that cannot be used, such as text in the expected change column, has no estimate. It is listed with the reason and left out of both sides of the totals, so the two sides always cover the same partners. This period's payouts do not change.
 - A row skipped this period has no estimate either.
-- The columns are picked for you only when the header is plainly one of them: `Growth`, `Expected growth`, `Change`, or `Expected change`, with or without `%`, for the percent, and `Next period revenue`, `Next revenue`, `Expected revenue`, or `Forecast revenue` for the amount. A column picked as next period revenue is never guessed to be this period's revenue.
+- The columns are picked for you only when the header is plainly one of them: `Growth`, `Expected growth`, or `Expected change`, with or without `%`, for the percent, and `Next period revenue`, `Next revenue`, `Expected revenue`, or `Forecast revenue` for the amount. A column picked as next period revenue is never guessed to be this period's revenue.
 - The payouts download gets five more columns at the end while the estimate is on. See [The download](#the-download).
 
 Example from the sample file, with the rates above typed in and `10` typed as the expected change: the 19 payouts go from $337,216.50 to $370,938.15 of gross revenue. The total payout goes from $99,971.29 to an estimated $107,788.42, up $7,817.13 (7.8%), and paid now goes from $98,932.94 to an estimated $108,857.27.
@@ -450,7 +450,7 @@ Each row of the partner table has a **Statement** button. It opens a plain state
 
 Tiers are written in the form the page reads, such as `20% to 10000; 30% to 50000; 40% above (marginal)`, so the file reads back the same way.
 
-To build next month's file, keep **Balance to carry forward** next to each partner and put in the new revenue. The page picks that column as the held balance. If you upload the download as it is, the page also reads its terms columns as each partner's own terms. Set those pickers to **Not in the file** if you want the deal on the page to apply. The page does not pick the download's Adjustment applied or Original currency columns, so last period's clawback is not taken twice and nothing is converted twice. It does not pick Payment on hold either. It does pick Withholding %, as it picks the other terms columns. It never picks the estimate columns as an assumption or as revenue, so an estimate is not read back as a fact.
+To build next month's file, keep **Balance to carry forward** next to each partner and put in the new revenue. The page picks that column as the held balance. If you upload the download as it is, the page also reads its terms columns as each partner's own terms. Set those pickers to **Not in the file** if you want the deal on the page to apply. The page does not pick the download's Adjustment applied or Original currency columns, so last period's clawback is not taken twice and nothing is converted twice. It does not pick Payment on hold either. It does pick Withholding %, as it picks the other terms columns. It never picks the estimate columns, or the Change column, as an assumption or as revenue, so an estimate is not read back as a fact.
 
 #### What the sample shows
 

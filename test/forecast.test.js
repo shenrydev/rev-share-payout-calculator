@@ -481,11 +481,11 @@ test("the page labels the estimate, turns it on only when an assumption is given
   const patterns = (name) => app.match(new RegExp("var " + name + " = \\{[^\\n]*patterns: \\[([^\\n]*)\\] \\};"))[1].split(", /").map((text) => new RegExp(text.replace(/^\//, "").replace(/\/i$/, ""), "i"));
   const growth = patterns("GROWTH_COLUMN");
   const next = patterns("NEXT_COLUMN");
-  for (const header of ["Growth", "growth %", "Expected growth", "Expected change %", "Next period growth pct", "Change"]) assert.ok(growth.some((pattern) => pattern.test(header)), header);
+  for (const header of ["Growth", "growth %", "Expected growth", "Expected change %", "Next period growth pct", "Expected revenue change"]) assert.ok(growth.some((pattern) => pattern.test(header)), header);
   for (const header of ["Next period revenue", "Next revenue", "Expected revenue", "Forecast gross revenue"]) assert.ok(next.some((pattern) => pattern.test(header)), header);
   // The page never picks its own estimate columns, or any other column of its downloads, as an assumption.
   const own = ["Next period assumption", "Estimated next period gross revenue", "Estimated next period payout", "Estimated next period paid now", "Estimated next period balance to carry forward", "Gross revenue", "Change", "Payout change", "Gross revenue change %", "Proposed payout"];
-  for (const header of own.filter((name) => name !== "Change")) assert.ok(!growth.some((pattern) => pattern.test(header)), header);
+  for (const header of own) assert.ok(!growth.some((pattern) => pattern.test(header)), header);
   for (const header of own) assert.ok(!next.some((pattern) => pattern.test(header)), header);
   // Next period's revenue is never guessed to be this period's.
   assert.match(app, /var revenueGuess = guess\(file\.headers, REVENUE_PATTERNS, NEXT_COLUMN\.patterns\);/);

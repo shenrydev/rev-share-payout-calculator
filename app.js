@@ -37,8 +37,9 @@
   // change in revenue, in percent, and the revenue expected next period.
   // Each is picked for you only when the header is plainly that. The payouts
   // file from this page names its estimate columns another way, so an
-  // estimate is never read back as an assumption.
-  var GROWTH_COLUMN = { id: "col-growth", patterns: [/^(expected\s*|next\s*period\s*)?(growth|change)\s*(%|\(%\)|percent|pct)?$/i] };
+  // estimate is never read back as an assumption. Its Change column, the
+  // change under a proposed deal, is not picked either.
+  var GROWTH_COLUMN = { id: "col-growth", patterns: [/^((expected\s*|next\s*period\s*)?growth|expected\s*(revenue\s*)?change)\s*(%|\(%\)|percent|pct)?$/i] };
   var NEXT_COLUMN = { id: "col-next", patterns: [/^(next|expected|forecast)(\s*period)?\s*(gross\s*)?revenue$/i] };
   var PARTNER_PATTERNS = [/^(partner|publisher|affiliate|creator)(\s*name)?$/i, /partner|publisher|affiliate|creator/i, /name|account/i];
   var REVENUE_PATTERNS = [/^(gross\s*)?revenue$/i, /gross/i, /revenue|sales|gmv/i, /amount|total/i];
