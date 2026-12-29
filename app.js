@@ -33,6 +33,13 @@
   // does not have its own columns read back as new adjustments.
   var ADJUST_COLUMN = { id: "col-adjustment", patterns: [/^(adjustments?|clawbacks?)$/i] };
   var CURRENCY_COLUMN = { id: "col-currency", patterns: [/^currency(\s*code)?$/i] };
+  // The optional columns for an estimate of the next period: an expected
+  // change in revenue, in percent, and the revenue expected next period.
+  // Each is picked for you only when the header is plainly that. The payouts
+  // file from this page names its estimate columns another way, so an
+  // estimate is never read back as an assumption.
+  var GROWTH_COLUMN = { id: "col-growth", patterns: [/^(expected\s*|next\s*period\s*)?(growth|change)\s*(%|\(%\)|percent|pct)?$/i] };
+  var NEXT_COLUMN = { id: "col-next", patterns: [/^(next|expected|forecast)(\s*period)?\s*(gross\s*)?revenue$/i] };
   var PARTNER_PATTERNS = [/^(partner|publisher|affiliate|creator)(\s*name)?$/i, /partner|publisher|affiliate|creator/i, /name|account/i];
   var REVENUE_PATTERNS = [/^(gross\s*)?revenue$/i, /gross/i, /revenue|sales|gmv/i, /amount|total/i];
   // Rate fields are made for this many currency codes at most.
@@ -322,6 +329,7 @@
     rateText: {},
     rateKey: null,
     batch: null,
+    forecast: null,
     shown: PAGE,
     opener: null,
     withholding: 0,
@@ -786,10 +794,15 @@
   });
 
   // Section 4: payouts for every partner in a file.
-  function guess(headers, patterns) {
+  // skip, when given, lists patterns for headers that must not be picked.
+  function guess(headers, patterns, skip) {
     for (var p = 0; p < patterns.length; p++) {
       for (var i = 0; i < headers.length; i++) {
-        if (patterns[p].test(headers[i].trim())) return i;
+        var header = headers[i].trim();
+        var skipped = (skip || []).some(function (pattern) {
+          return pattern.test(header);
+        });
+        if (!skipped && patterns[p].test(header)) return i;
       }
     }
     return -1;
@@ -835,10 +848,11 @@
     }
     state.file = file;
     var partnerGuess = guess(file.headers, PARTNER_PATTERNS);
-    var revenueGuess = guess(file.headers, REVENUE_PATTERNS);
+    // Next period's revenue is never taken for this period's.
+    var revenueGuess = guess(file.headers, REVENUE_PATTERNS, NEXT_COLUMN.patterns);
     fillSelect("col-partner", file.headers, partnerGuess === -1 ? 0 : partnerGuess);
     fillSelect("col-revenue", file.headers, revenueGuess === -1 ? file.headers.length - 1 : revenueGuess);
-    FILE_COLUMNS.concat([HOLD_COLUMN, ADJUST_COLUMN, CURRENCY_COLUMN]).forEach(function (column) {
+    FILE_COLUMNS.concat([HOLD_COLUMN, ADJUST_COLUMN, CURRENCY_COLUMN, GROWTH_COLUMN, NEXT_COLUMN]).forEach(function (column) {
       fillSelect(column.id, file.headers, guess(file.headers, column.patterns), "Not in the file");
     });
     byId("row-mode").value = "each";
@@ -996,6 +1010,8 @@
         item.adjust = cell === "" ? 0 : RevShare.parseAmount(cell);
       }
       if (columns.currency !== -1) item.currency = row[columns.currency];
+      if (columns.growth >= 0) item.growth = row[columns.growth];
+      if (columns.next >= 0) item.next = row[columns.next];
       if (columns.terms.length > 0) {
         item.terms = {};
         columns.terms.forEach(function (column) {
@@ -1084,6 +1100,7 @@
       },
       terms: termsText,
       status: status,
+      basis: basisText,
     };
   }
 
@@ -1134,6 +1151,7 @@
         batch: state.batch.current,
         fileName: state.file.name,
         ledger: state.batch.ledger,
+        forecast: state.forecast,
       },
       markdownFormat(),
     );
@@ -1211,6 +1229,7 @@
   function renderBatch() {
     var file = state.file;
     state.batch = null;
+    state.forecast = null;
     if (!file) return;
     var withholding = readWithholding();
     var stale = state.current === null || isNaN(withholding);
@@ -1239,6 +1258,8 @@
       revenue: Number(byId("col-revenue").value),
       adjust: Number(byId(ADJUST_COLUMN.id).value),
       currency: Number(byId(CURRENCY_COLUMN.id).value),
+      growth: Number(byId(GROWTH_COLUMN.id).value),
+      next: Number(byId(NEXT_COLUMN.id).value),
       terms: fileColumns,
     };
     var ownBalance = Number(byId(BALANCE_COLUMN.id).value) !== -1;
@@ -1425,7 +1446,117 @@
     byId("more").hidden = left <= 0;
     byId("more").textContent = "Show " + Math.min(PAGE, left) + " more partners (" + count.format(left) + " left)";
 
+    renderForecast(pageDeal, rows, options, batch, columns);
     renderPeriods(batch, previousRows, options, pageDeal);
+  }
+
+  // The next period estimate. Every amount here comes from the user's own
+  // assumption about revenue. The page says so above the numbers, in every
+  // column title, in the download's column names, and in the Markdown.
+
+  // A change in percent as short text, such as +10% or -2.5%.
+  function growthText(value) {
+    return (value > 0 ? "+" : "") + String(Math.round(value * 100) / 100) + "%";
+  }
+
+  // What a partner's estimate is based on, in fixed words and numbers.
+  function basisText(basis) {
+    if (basis.kind === "typed") return "Revenue from the file";
+    if (basis.kind === "file") return "Change of " + growthText(basis.percent) + ", from the file";
+    if (basis.kind === "mixed") return "Differs by row";
+    return basis.percent === 0 ? "Same revenue as this period" : "Change of " + growthText(basis.percent) + ", typed on the page";
+  }
+
+  // The expected change typed on the page. Returns { blank, value }, with
+  // value NaN when the field cannot be used.
+  function readGrowthField() {
+    var read = RevShare.readGrowth(byId("growth").value);
+    var message = read.error ? "Enter a percent from -100 to " + count.format(RevShare.MAX_GROWTH) + ", such as 10 or -5, or leave this blank." : "";
+    showError(byId("growth-error"), message);
+    byId("growth").setAttribute("aria-invalid", message ? "true" : "false");
+    return { blank: Boolean(read.blank), value: read.error ? NaN : read.blank ? 0 : read.value };
+  }
+
+  // Works out and shows the estimate. It is off until an assumption is
+  // given: a percent typed on the page, or one of the two columns.
+  function renderForecast(pageDeal, rows, options, batch, columns) {
+    var typed = readGrowthField();
+    var on = (!typed.blank || columns.growth !== -1 || columns.next !== -1) && !isNaN(typed.value);
+    byId("forecast").hidden = !on;
+    if (!on) return;
+    var forecast = RevShare.forecast(pageDeal, rows, options, batch, { growth: typed.value });
+    state.forecast = forecast;
+    var now = forecast.totals.current;
+    var next = forecast.totals.next;
+    byId("forecast-partners").textContent = count.format(forecast.totals.partners);
+    byId("forecast-payout-now").textContent = money(now.payout);
+    byId("forecast-payout-next").textContent = money(next.payout);
+    byId("forecast-payout-change").textContent = changeText(next.payout - now.payout, RevShare.percentChange(now.payout, next.payout));
+    byId("forecast-paid-now").textContent = money(now.payable);
+    byId("forecast-paid-next").textContent = money(next.payable);
+
+    var notes = [];
+    if (columns.next !== -1) notes.push("A row with next period revenue in the file uses that amount, in the row's own currency.");
+    if (columns.growth !== -1) notes.push("A row with an expected change in the file uses that percent.");
+    notes.push(
+      (columns.next !== -1 || columns.growth !== -1 ? "Every other row" : "Every row") +
+        (typed.value === 0 ? " keeps this period's revenue." : " has its revenue changed by " + growthText(typed.value) + ", the percent typed here."),
+    );
+    notes.push("Gross revenue goes from " + money(now.gross) + " to " + money(next.gross) + ".");
+    notes.push("Each partner keeps its terms, and the balance it carries out of this period comes in. Holds are taken as released, and this period's adjustments are not repeated.");
+    if (next.withheld > 0 || now.withheld > 0) notes.push("Paid now is before withholding, which would hold back " + money(next.withheld) + " next period.");
+    if (forecast.left > 0) notes.push(plural(forecast.left, "partner") + (forecast.left === 1 ? " has" : " have") + " no estimate and " + (forecast.left === 1 ? "is" : "are") + " left out of both sides. The reasons are listed below.");
+    byId("forecast-note").textContent = notes.join(" ");
+
+    var problems = byId("forecast-problem-rows");
+    problems.textContent = "";
+    forecast.problems.slice(0, MAX_PROBLEMS).forEach(function (problem) {
+      problems.appendChild(make("li", "", "Row " + count.format(problem.index + 2) + ", " + (String(problem.partner || "").trim() || "no name") + ": " + problem.reason + "."));
+    });
+    byId("forecast-problems").hidden = forecast.left === 0;
+    byId("forecast-problem-more").hidden = forecast.left <= MAX_PROBLEMS;
+    byId("forecast-problem-more").textContent = "And " + plural(forecast.left - MAX_PROBLEMS, "more partner") + ".";
+
+    var body = byId("forecast-rows");
+    body.textContent = "";
+    function line(className, cells) {
+      var row = make("tr", className);
+      cells.forEach(function (cell) {
+        row.appendChild(make("td", "", cell));
+      });
+      body.appendChild(row);
+    }
+    forecast.rows.slice(0, PAGE).forEach(function (item) {
+      line("", [
+        item.partner,
+        basisText(item.basis),
+        money(item.current.gross),
+        money(item.next.gross),
+        money(item.current.payout),
+        money(item.next.payout),
+        changeText(item.next.payout - item.current.payout, RevShare.percentChange(item.current.payout, item.next.payout)),
+        money(item.current.payable),
+        money(item.next.payable),
+        status(item.next),
+      ]);
+    });
+    if (forecast.rows.length > 0) {
+      line("total", [
+        "Total",
+        "",
+        money(now.gross),
+        money(next.gross),
+        money(now.payout),
+        money(next.payout),
+        changeText(next.payout - now.payout, RevShare.percentChange(now.payout, next.payout)),
+        money(now.payable),
+        money(next.payable),
+        "",
+      ]);
+    }
+    var left = forecast.rows.length - PAGE;
+    byId("forecast-more").hidden = left <= 0;
+    byId("forecast-more").textContent = "The table shows the first " + PAGE + " partners. The payouts download has the estimate for all " + count.format(forecast.rows.length) + ".";
   }
 
   var PERIOD_STATUS = { both: "In both", new: "New", dropped: "Dropped out" };
@@ -1608,6 +1739,14 @@
     // Newer columns go last, so the ones before them stay where they were.
     header.push("Refunds", "Clawback from refunds", "Adjustment applied", "Original currency", "Original gross revenue", "Rate used");
     header.push("Payment on hold", "Withholding %", "Withheld", "Paid after withholding");
+    // The next period estimate, when there is one, comes after everything
+    // else. Each of its columns says it is an estimate.
+    var forecast = state.forecast;
+    if (forecast) header.push("Next period assumption", "Estimated next period gross revenue", "Estimated next period payout", "Estimated next period paid now", "Estimated next period balance to carry forward");
+    var estimates = new Map();
+    (forecast ? forecast.rows : []).forEach(function (entry) {
+      estimates.set(entry.index, entry);
+    });
     var rows = [header];
     state.batch.current.rows.forEach(function (item, index) {
       var result = item.result;
@@ -1649,6 +1788,11 @@
         single ? single.rate : "",
       );
       line.push(result.onHold ? "Yes" : "No", percentCell(result.withholdingRate), cents2(result.withheld), cents2(RevShare.afterWithholding(result.payable, result.withheld)));
+      if (forecast) {
+        var estimate = estimates.get(item.index);
+        if (estimate) line.push(basisText(estimate.basis), cents2(estimate.next.gross), cents2(estimate.next.payout), cents2(estimate.next.payable), cents2(estimate.next.carry));
+        else line.push("No estimate", "", "", "", "");
+      }
       rows.push(line);
     });
     saveCsv(rows, "partner-payouts.csv");
@@ -1961,7 +2105,7 @@
   });
   ["col-partner", "col-revenue", "row-mode", "prev-partner", "prev-revenue", "prev-payout", "ledger-partner", "ledger-amount", "ledger-note"]
     .concat(
-      FILE_COLUMNS.concat([HOLD_COLUMN, ADJUST_COLUMN, CURRENCY_COLUMN]).map(function (column) {
+      FILE_COLUMNS.concat([HOLD_COLUMN, ADJUST_COLUMN, CURRENCY_COLUMN, GROWTH_COLUMN, NEXT_COLUMN]).map(function (column) {
         return column.id;
       }),
     )
@@ -1982,6 +2126,7 @@
     state.shown = PAGE;
     renderBatch();
   });
+  byId("growth").addEventListener("input", renderBatch);
   byId("statement-back").addEventListener("click", closeStatement);
   byId("statement-print").addEventListener("click", function () {
     window.print();

@@ -492,6 +492,94 @@
           </div>
           <button type="button" id="more" class="button" hidden>Show more partners</button>
 
+          <h3 class="spaced" id="forecast-title">Estimate the next period</h3>
+          <p class="help">
+            Give an expected change in revenue and see each partner's estimated next payout
+            next to this period's. The page works it out with the same terms, tiers, guarantee,
+            cap, threshold, withholding, and currency rates, and brings in the balance each
+            partner carries out of this period. It is your own assumption, worked through the
+            math. The page predicts nothing.
+          </p>
+          <div class="columns columns-terms">
+            <div class="field">
+              <label for="growth">Expected change in revenue (%)</label>
+              <input id="growth" type="text" inputmode="decimal" autocomplete="off" />
+              <p class="help">
+                For every partner, such as 10 or -5. Type 0 to keep this period's revenue. Leave
+                blank for no estimate.
+              </p>
+              <p class="error" id="growth-error" role="alert" hidden></p>
+            </div>
+            <div class="field">
+              <label for="col-growth">Expected change column (%)</label>
+              <select id="col-growth"></select>
+              <p class="help">A percent per partner. A blank cell uses the percent typed here.</p>
+            </div>
+            <div class="field">
+              <label for="col-next">Next period revenue column</label>
+              <select id="col-next"></select>
+              <p class="help">An amount in the row's currency. It is used in place of a percent.</p>
+            </div>
+          </div>
+          <div id="forecast" hidden>
+            <p id="forecast-label" class="estimate-label">
+              An estimate from your own assumption about revenue. It is not a prediction, and
+              nothing here is paid or promised.
+            </p>
+            <dl class="stats stats-wide">
+              <div>
+                <dt>Partners estimated</dt>
+                <dd id="forecast-partners">0</dd>
+              </div>
+              <div>
+                <dt>Total payout, this period</dt>
+                <dd id="forecast-payout-now">$0</dd>
+              </div>
+              <div>
+                <dt>Total payout, next period (estimate)</dt>
+                <dd id="forecast-payout-next">$0</dd>
+              </div>
+              <div>
+                <dt>Payout change (estimate)</dt>
+                <dd id="forecast-payout-change">$0</dd>
+              </div>
+              <div>
+                <dt>Paid now, this period</dt>
+                <dd id="forecast-paid-now">$0</dd>
+              </div>
+              <div>
+                <dt>Paid now, next period (estimate)</dt>
+                <dd id="forecast-paid-next">$0</dd>
+              </div>
+            </dl>
+            <p id="forecast-note" class="help"></p>
+            <div id="forecast-problems" hidden>
+              <h4 class="spaced">Partners with no estimate</h4>
+              <ul id="forecast-problem-rows" class="problems"></ul>
+              <p id="forecast-problem-more" class="help" hidden></p>
+            </div>
+            <div class="table-wrap">
+              <table aria-describedby="forecast-label">
+                <thead>
+                  <tr>
+                    <th scope="col">Partner</th>
+                    <th scope="col">Assumption</th>
+                    <th scope="col">Gross revenue, this period</th>
+                    <th scope="col">Gross revenue, next period (estimate)</th>
+                    <th scope="col">Payout, this period</th>
+                    <th scope="col">Payout, next period (estimate)</th>
+                    <th scope="col">Payout change (estimate)</th>
+                    <th scope="col">Paid now, this period</th>
+                    <th scope="col">Paid now, next period (estimate)</th>
+                    <th scope="col">Status, next period (estimate)</th>
+                  </tr>
+                </thead>
+                <tbody id="forecast-rows"></tbody>
+              </table>
+            </div>
+            <p id="forecast-more" class="help" hidden></p>
+          </div>
+
           <h3 class="spaced" id="periods-title">Compare with last period</h3>
           <p class="help">
             Load a second CSV to see what changed for each partner: the payouts file this page

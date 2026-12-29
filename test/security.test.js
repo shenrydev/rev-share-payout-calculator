@@ -341,9 +341,11 @@ test("a hostile hold or withholding cell is never used, repeated, or written out
 test("the columns for holds and withholding come last in the payouts download", () => {
   const app = read("app.js");
   const pushes = [...app.slice(app.indexOf("function exportBatch"), app.indexOf("var rows = [header];")).matchAll(/header\.push\(([^\n]*)\);/g)].map((m) => m[1]);
-  assert.deepEqual(pushes.slice(-2), [
+  // The next period estimate, added later, comes after them, as every newer column does.
+  assert.deepEqual(pushes.slice(-3), [
     '"Refunds", "Clawback from refunds", "Adjustment applied", "Original currency", "Original gross revenue", "Rate used"',
     '"Payment on hold", "Withholding %", "Withheld", "Paid after withholding"',
+    '"Next period assumption", "Estimated next period gross revenue", "Estimated next period payout", "Estimated next period paid now", "Estimated next period balance to carry forward"',
   ]);
   // The first columns are where they have always been.
   assert.match(app, /var header = \["Partner", "Gross revenue", "Deductions", "Net revenue", "Payout", "Held balance in", "Paid now", "Held", "Balance to carry forward", "Effective rate %", "Status"\];/);
@@ -494,4 +496,32 @@ test("the sample adjustments hold no contact details", () => {
   const text = globalThis.RevShareSample.adjustments.text;
   assert.doesNotMatch(text, /@|https?:|www\.|\.(com|net|org|io)\b/i);
   assert.doesNotMatch(text, /\d{3}\D{0,2}\d{3}\D\d{4}/);
+});
+
+test("a hostile cell for the next period estimate is never used, repeated, or written out", () => {
+  const { serialize } = require("../csv.js");
+  const { batch, forecast, readGrowth } = require("../payout.js");
+  const deal = { model: "flat", rate: 30, deductions: 0, guarantee: 0, cap: null, threshold: 0 };
+  const hostile = ['=HYPERLINK("x")', "+1+1", "-2+3", "@SUM(A1)", "<script>alert(1)</script>", "10%<b>", "10\n=1+1", "__proto__", "constructor", "10%; =1+1", "1e5", "0x10"];
+  for (const cell of hostile) assert.deepEqual(readGrowth(cell), { error: "the expected change is not a number" });
+  for (const name of ["growth", "next"]) {
+    const rows = hostile.map((cell) => ({ partner: "P", gross: 100, [name]: cell }));
+    const current = batch(deal, rows);
+    // This period's payouts do not read the cell at all.
+    assert.equal(current.rows.length, hostile.length);
+    const out = forecast(deal, rows, undefined, current, { growth: 10 });
+    assert.equal(out.rows.length, 0);
+    assert.equal(out.left, hostile.length);
+    assert.deepEqual(out.totals.next, { gross: 0, payout: 0, payable: 0, carry: 0, withheld: 0 });
+    for (const problem of out.problems) assert.doesNotMatch(problem.reason, /[=+@<>()_;]|script|HYPERLINK|SUM|proto|constructor/);
+  }
+  // What a good cell leaves behind is numbers and one of four fixed words.
+  const good = [{ partner: "P", gross: 100, growth: " 12.5% " }, { partner: "Q", gross: 100, next: " $250.00 " }];
+  const made = forecast(deal, good, undefined, batch(deal, good), {});
+  assert.deepEqual(made.rows.map((row) => row.basis), [{ kind: "file", percent: 12.5 }, { kind: "typed", percent: null }]);
+  assert.doesNotMatch(JSON.stringify(made), /12\.5%|\$250/);
+  // The estimate adds no download, no file reader, and no way out of the page.
+  const app = read("app.js");
+  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 4);
+  assert.equal(serialize([["No estimate", "", -0]]), "No estimate,,0");
 });

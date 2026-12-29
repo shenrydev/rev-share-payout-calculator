@@ -802,6 +802,16 @@ tr.total td {
   font-weight: 600;
 }
 
+/* The line that says the next period figures are an estimate. */
+.estimate-label {
+  margin: 1rem 0 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: 0.4rem;
+  font-weight: 600;
+}
+
 /* The Markdown summary, shown to copy by hand when the clipboard is not available. */
 .copy-box {
   margin-top: 0.75rem;
