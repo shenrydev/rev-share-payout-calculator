@@ -546,6 +546,15 @@
     return { tiers: tiers, tierMode: tierMode };
   }
 
+  // An amount on its way to being written with `places` decimals. One that
+  // rounds to zero is given back as plain zero, so minus zero, or a sliver
+  // under zero, is never written as "-$0". Revenue of -200 changed by minus
+  // 100% is minus zero. Anything else comes back as it was.
+  function tidyZero(value, places) {
+    var scale = Math.pow(10, isNumber(places) && places >= 0 ? places : 2);
+    return typeof value === "number" && Math.round(value * scale) === 0 ? 0 : value;
+  }
+
   // A number as plain digits, never in the 1e-7 form, so it reads back.
   function plainNumber(value) {
     var text = String(value);
@@ -1532,6 +1541,7 @@
     concentration: concentration,
     percentChange: percentChange,
     readGrowth: readGrowth,
+    tidyZero: tidyZero,
     forecast: forecast,
     MAX_GROWTH: MAX_GROWTH,
     MAX_NOTE: MAX_NOTE,

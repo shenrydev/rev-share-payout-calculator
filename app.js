@@ -80,7 +80,9 @@
   }
 
   // Small amounts show cents. Large ones are rounded to the dollar.
+  // An amount that rounds to zero cents is written as zero, never as "-$0".
   function money(value) {
+    value = RevShare.tidyZero(value, 2);
     return Math.abs(value) < 1000 && Math.round(value * 100) % 100 !== 0 ? cents.format(value) : whole.format(value);
   }
 
@@ -90,7 +92,7 @@
 
   // An amount in a currency other than the reporting one, such as EUR 5,200.00.
   function codeMoney(code, value) {
-    return code + " " + plain.format(value);
+    return code + " " + plain.format(RevShare.tidyZero(value, 2));
   }
 
   // What one unit of a currency is worth, as short text for a statement.
@@ -598,7 +600,7 @@
 
     for (var tick = low; tick <= high + step / 2; tick += step) {
       chart.appendChild(svg("line", { class: tick === 0 ? "chart-zero" : "chart-grid", x1: left, x2: width - right, y1: place(y(tick)), y2: place(y(tick)) }));
-      chart.appendChild(svg("text", { class: "chart-tick", x: left - 6, y: place(y(tick) + 4), "text-anchor": "end" }, compact.format(tick)));
+      chart.appendChild(svg("text", { class: "chart-tick", x: left - 6, y: place(y(tick) + 4), "text-anchor": "end" }, compact.format(RevShare.tidyZero(tick, 2))));
     }
     var parts = wide ? 4 : 2;
     for (var part = 0; part <= parts; part++) {

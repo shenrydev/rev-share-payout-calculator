@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { parse, serialize } = require("../csv.js");
-const { batch, forecast, readGrowth, calculate, parseAmount, MAX_GROWTH } = require("../payout.js");
+const { batch, forecast, readGrowth, calculate, parseAmount, tidyZero, MAX_GROWTH } = require("../payout.js");
 const { batchMarkdown, ESTIMATE_NOTE } = require("../summary.js");
 require("../sample.js");
 const sample = globalThis.RevShareSample;
@@ -522,4 +522,56 @@ test("the estimate for a 50,000 row file is worked out quickly", () => {
     assert.ok(out.left > 0);
   }
   assert.ok(Date.now() - started < 4000, "took " + (Date.now() - started) + " ms");
+});
+
+test("an amount that comes to minus zero is written as zero, on the page and in the Markdown", () => {
+  // Revenue of -200 with an expected change of minus 100% is minus zero.
+  const rows = [
+    { partner: "Alder Row", gross: 10000 },
+    { partner: "Birch Lane", gross: -200, growth: "-100" },
+  ];
+  const { current, next } = estimate(flat, rows, { growth: 0 });
+  const birch = next.rows.find((item) => item.partner === "Birch Lane");
+  assert.ok(birch, "the partner with a refund has an estimate");
+  assert.ok(Object.is(birch.next.gross, -0), "the estimate itself holds minus zero");
+  // The page's two money formats, fed the way the page feeds them.
+  const whole = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+  const withCents = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
+  const money = (value) => {
+    value = tidyZero(value, 2);
+    return Math.abs(value) < 1000 && Math.round(value * 100) % 100 !== 0 ? withCents.format(value) : whole.format(value);
+  };
+  assert.equal(whole.format(-0), "-$0", "the plain format is why this is needed");
+  assert.equal(money(-0), "$0");
+  assert.equal(money(birch.next.gross), "$0");
+  assert.equal(money(-200 * (1 + -100 / 100)), "$0");
+  assert.equal(money(-0.004), "$0");
+  assert.equal(money(0.004), "$0");
+  // Amounts that do not round to zero are written as before.
+  assert.equal(money(-0.006), "-$0.01");
+  assert.equal(money(-0.4), "-$0.40");
+  assert.equal(money(-200), "-$200");
+  assert.equal(money(12.5), "$12.50");
+  assert.equal(money(1234.4), "$1,234");
+  assert.ok(Object.is(tidyZero(-0), 0));
+  assert.ok(Object.is(tidyZero(-0.4, 0), 0));
+  assert.equal(tidyZero(-0.6, 0), -0.6);
+  assert.ok(Number.isNaN(tidyZero(NaN)));
+  assert.equal(tidyZero("x"), "x");
+  assert.equal(tidyZero(null), null);
+  // The page's formatters go through it, and the Markdown uses the page's money formatter.
+  const app = read("app.js");
+  assert.match(app, /function money\(value\) \{\n\s+value = RevShare\.tidyZero\(value, 2\);/);
+  assert.match(app, /plain\.format\(RevShare\.tidyZero\(value, 2\)\)/);
+  assert.match(app, /money: money,/);
+  const format = {
+    money,
+    percent: (value) => String(Math.round(value * 10) / 10) + "%",
+    count: (number) => String(number),
+    terms: () => "terms",
+    status: () => "Pay",
+    basis: () => "basis",
+  };
+  const input = { deal: flat, batch: current, fileName: "partners.csv", forecast: next };
+  assert.doesNotMatch(batchMarkdown(input, format), /-\$0(?![.\d])/);
 });
