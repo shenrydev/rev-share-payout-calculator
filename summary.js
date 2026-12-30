@@ -1,7 +1,8 @@
 // Builds the Markdown summaries that the "Copy summary as Markdown" buttons
 // put on the clipboard. Pure text in, pure text out: no DOM and no network.
 // Every value is escaped, so text from a partner file cannot add Markdown or
-// HTML, cannot break a table, and a bare web address does not become a link.
+// HTML, cannot break a table, and a bare web or email address does not
+// become a link.
 (function (root) {
   "use strict";
 
@@ -37,7 +38,12 @@
       .replace(/\b(https?|ftp|mailto):/gi, "$1\\:")
       .replace(/\bwww\./gi, function (match) {
         return match.slice(0, 3) + "\\.";
-      });
+      })
+      // A bare email address, or an at sign before a name, would become a
+      // link or a mention. Renderers join the text around a backslash or an
+      // entity again before they look for one, so neither stops it. An empty
+      // HTML comment does: it shows nothing and splits the text in two.
+      .replace(/@(?=[A-Za-z0-9])/g, "@<!-- -->");
   }
 
   function item(label, value) {

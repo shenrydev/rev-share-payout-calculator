@@ -82,9 +82,29 @@ test("a bare web address and a formula cell do not become a link", () => {
   assert.equal(escapeMarkdown("http://evil.example/a"), "http\\://evil.example/a");
   assert.equal(escapeMarkdown("HTTPS://evil.example"), "HTTPS\\://evil.example");
   assert.equal(escapeMarkdown("ftp://evil.example"), "ftp\\://evil.example");
-  assert.equal(escapeMarkdown("mailto:someone@evil.example"), "mailto\\:someone@evil.example");
+  assert.equal(escapeMarkdown("mailto:someone@evil.example"), "mailto\\:someone@<!-- -->evil.example");
   assert.equal(escapeMarkdown("www.evil.example"), "www\\.evil.example");
   assert.equal(escapeMarkdown('=HYPERLINK("http://evil.example","Click")'), '=HYPERLINK("http\\://evil.example","Click")');
+});
+
+test("a bare email address or an at sign before a name does not become a link or a mention", () => {
+  // A backslash or an entity is not enough: a renderer joins the text again
+  // before it looks for an address. The empty comment splits the text.
+  assert.equal(escapeMarkdown("bob@evil.example"), "bob@<!-- -->evil.example");
+  assert.equal(escapeMarkdown("Pay @someone now"), "Pay @<!-- -->someone now");
+  assert.equal(escapeMarkdown("a@b@c.example"), "a@<!-- -->b@<!-- -->c.example");
+  // An at sign with nothing after it that could be an address is left alone.
+  assert.equal(escapeMarkdown("5 @ $2"), "5 @ $2");
+  assert.equal(escapeMarkdown("ends with @"), "ends with @");
+  for (const name of ["bob@evil.example", "mailto:bob@evil.example", "<bob@evil.example>", "x\\@evil.example", "@team"]) {
+    assert.doesNotMatch(escapeMarkdown(name), /@[A-Za-z0-9]/, name);
+  }
+  // In the summary of a partner file, the name and the file name both go through it.
+  const { deal, batch: result } = sampleBatch(0);
+  result.rows[0].partner = "payouts@evil.example";
+  const text = batchMarkdown({ deal, batch: result, fileName: "from-bob@evil.example.csv" }, format);
+  assert.match(text, /payouts@<!-- -->evil\.example/);
+  assert.doesNotMatch(text, /@[A-Za-z0-9]/);
 });
 
 test("a 5,000 character name is cut to the limit", () => {

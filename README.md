@@ -73,7 +73,7 @@ With a [next period estimate](#estimate-the-next-period) on, the file's summary 
 
 The figures are the ones on the page, written the same way. The page shows "Copied." when the text is on the clipboard. If the browser has no clipboard or refuses, the text appears in a read-only box, already selected, so you can copy it by hand.
 
-Partner names and the file name are made safe before they go into the Markdown. Characters that Markdown or HTML would act on are escaped, line breaks become spaces, a web address is broken so it does not turn into a link, and a name longer than 80 characters is cut. The summary is text on your clipboard. Nothing is sent anywhere.
+Partner names and the file name are made safe before they go into the Markdown. Characters that Markdown or HTML would act on are escaped, line breaks become spaces, a web address or an email address is broken so it does not turn into a link, and a name longer than 80 characters is cut. An email address is broken with an empty HTML comment, `@<!-- -->`, which shows nothing where Markdown is rendered. The summary is text on your clipboard. Nothing is sent anywhere.
 
 From the made-up sample with a 10% default withholding:
 
