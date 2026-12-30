@@ -29,16 +29,18 @@ Everything runs in your browser. Your deal terms and partner revenue are never u
 - **Takes adjustments from a second file:** load a small CSV of partner, amount, and reason. Each line is added to that partner's payout, listed on the statement with its reason, and a line that names no partner in the file is reported, not applied.
 - **Shows payout concentration:** the share of the payouts that goes to the largest partner, the largest 3, and the largest 5, and how many partners get half.
 - **Estimates the next period:** type the change in revenue you expect, as one percent for every partner, a percent per partner in the file, or next period's revenue in the file. Each partner's estimated next payout is worked out under the same rules and shown next to this period's. It is your assumption run through the math, labelled as an estimate everywhere it appears.
+- **Runs several periods at once:** load one CSV with a period on every row, up to 24 periods. Each partner gets its payout per period and a running total, and what it carries out of one period, held or negative, comes into its next one.
+- **Tries a what-if on every partner's terms:** move every share rate by a few points, move the tier boundaries, or set a cap, and see each payout as it is next to the what-if, with the difference. Nothing changes until you press Apply.
 - **Holds a payment back:** mark a partner on hold in the CSV. Nothing is paid to that partner this period, and the amount is carried forward and shown as "Held, payment on hold".
 - **Works out withholding:** a percent held back from what is paid now, per partner from a CSV column or as a default typed on the page. It gets its own line on the statement and its own columns in the download. This is arithmetic only. It is not tax advice.
 - **Reports bad rows:** a row with a value it cannot use is skipped and listed with its row number and the reason. So is a partner whose rows carry different terms.
-- **Exports the payout sheet:** download a CSV with payout, amount paid now, amount held, the balance to carry forward, the terms used, and status for every partner. One more download holds the comparison with last period.
+- **Exports the payout sheet:** download a CSV with payout, amount paid now, amount held, the balance to carry forward, the terms used, and status for every partner. More downloads hold the comparison with last period, a what-if, and the several periods run.
 - **Makes a statement per partner:** a plain view of how one partner's payout was worked out, to print or save as a PDF from the print dialog. One more download holds every partner's statement.
 - **Prints every statement at once:** one button lays out all the statements, one partner to a page, and opens the print dialog.
 - **Copies a summary:** one click gives you plain text for an email or a deal note.
 - **Copies a summary as Markdown:** one button puts the deal, or the whole partner file, on the clipboard as Markdown for a ticket, a doc, or a chat: the terms, the totals, holds, withholding, and a table of the top 20 partners by payout.
 
-Press **Try it with sample data** on the page to see the partner list work on made-up partners first. The sample has partners with their own terms, one with its own tiers, one split over two rows, two paid in other currencies, one with a clawback, one on hold, one with withholding, and two rows that are skipped. **Try it with sample adjustments** loads a made-up adjustments file on top of it. **Try it with a sample last period** then loads a made-up payouts file to compare with. [What the sample shows](#what-the-sample-shows) has the numbers.
+Press **Try it with sample data** on the page to see the partner list work on made-up partners first. The sample has partners with their own terms, one with its own tiers, one split over two rows, two paid in other currencies, one with a clawback, one on hold, one with withholding, and two rows that are skipped. **Try it with sample adjustments** loads a made-up adjustments file on top of it. **Try it with a sample last period** then loads a made-up payouts file to compare with. **Try it with three sample periods** loads a made-up file with three periods. [What the sample shows](#what-the-sample-shows) has the numbers.
 
 ## Use it
 
@@ -70,6 +72,10 @@ There are two **Copy summary as Markdown** buttons.
 - Under the partner file's totals, the button copies the whole file: the terms on the page, the file name, partners, gross revenue, total payout, what you keep, paid now, and the balance carried forward. Partners on hold and the amount carried for them get a line. When withholding is used, so do the amount withheld and the amount paid after withholding, with the note that it is arithmetic only, not tax advice. A table lists the 20 partners with the largest payouts, and one line counts the rest.
 
 With a [next period estimate](#estimate-the-next-period) on, the file's summary gets a **Next period estimate** section: the line that says it is an estimate from your own assumption, what the assumption is, and gross revenue, total payout, and paid now for this period and the next side by side. The partner table gets two more columns, **Assumption** and **Payout, next period (estimate)**.
+
+With a [what-if](#what-if-change-the-terms-and-compare) typed and not applied, the file's summary gets a **What-if** section: the line that says it is not applied, the change in words, and the total payout, what you keep, and paid now as they are and under the what-if. The partner table gets two more columns, **Payout, what-if** and **Difference, what-if**. An applied what-if is named on one line with the terms.
+
+With a [periods file](#several-periods-in-one-run) loaded, the summary gets a **Several periods in one run** section: the totals of the run, one table row per period with a running total, and the 20 partners with the largest total payout.
 
 The figures are the ones on the page, written the same way. The page shows "Copied." when the text is on the clipboard. If the browser has no clipboard or refuses, the text appears in a read-only box, already selected, so you can copy it by hand.
 
@@ -377,6 +383,77 @@ Example from the sample file, with the rates above typed in and `10` typed as th
 - Bramble Quay Deals ends this period at -$200.00 after a clawback. The clawback is not repeated, so its estimated payout is its $500 guarantee, and $300.00 is paid after the negative balance.
 - With `0` typed, the estimated total payout is $100,671.29, which is $700.00 more than this period because that clawback is not repeated. With `-20` typed it is $84,380.63.
 
+#### What-if: change the terms and compare
+
+Under the partner table, **What-if: change the terms and compare** sets every partner's payout as it is next to its payout under a change to the terms. There are three fields. You can use more than one.
+
+| Field | What it does | Example |
+|---|---|---|
+| **Change every share rate by (points)** | Added to each partner's share rate. For tiers, added to the rate of every tier. | `2` turns 30% into 32%. `-1.5` turns it into 28.5% |
+| **Move every tier boundary by (%)** | Every tier boundary moves by this percent. A flat rate has no boundary to move. | `10` turns `20% to 10000` into `20% to 11000` |
+| **Cap for every partner ($)** | Takes the place of each partner's cap, and caps the partners that have none. | `20000` |
+
+- The change is made to each partner's own terms, the ones from the file included. This is what sets it apart from the proposed deal in section 2, which is one deal applied to every partner as it is on the page.
+- Nothing else moves: the same revenue, refunds, adjustments, balances, holds, withholding rates, and rates between currencies.
+- The page shows the total payout as it is and under the what-if, the difference, what you keep, paid now, and a table with one row per partner: the terms on both sides, the payout on both sides, the difference as an amount and a percent, and paid now on both sides.
+- **It is not applied.** The totals, the partner table, the statements, and the downloads above keep using the terms as they are, and the block says so.
+- **Apply the what-if to the payouts** moves it into the payouts. From then on the totals, the table, the statements, every download, the next period estimate, last period worked out with the deal on the page, and the several periods run use the changed terms. A line under the fields names what is applied. The fields are emptied, and a new what-if is worked out on top of the applied one. Up to 10 changes can be applied on top of each other.
+- **Remove the applied changes** takes every applied change away again. Loading a new partner file does the same. Nothing is saved, so a reload does too.
+- A change is never trimmed to fit. A partner whose share rate would leave 0% to 100%, whose tiers cannot be moved, or whose guarantee is higher than the what-if cap has no what-if. It is listed with the reason and left out of both sides of the totals. If you apply the what-if anyway, that partner is skipped and listed, not paid on other terms.
+- Points run from -100 to 100. The boundary percent is above -100 and up to 1,000, and a value between 0 and 1 with no percent sign is refused, as it is for an expected change. A cap is zero or more.
+- **Download what-if as CSV** saves `what-if.csv` with every partner, a row for the total over the partners compared, and these columns: Partner, Payout, What-if payout, Difference, Difference %, Paid now, What-if paid now, Balance to carry forward, What-if balance to carry forward, Terms, What-if terms. A partner with no what-if says `No what-if`.
+- Paid now is before withholding, on both sides.
+
+Example from the sample file, with the rates above typed in, `2` typed as the points and `20000` as the cap: the total payout goes from $99,971.29 to $99,344.91, down $626.38, and 16 of the 19 payouts change. What you keep goes from $220,663.68 to $221,290.06, and paid now from $98,932.94 to $98,222.77.
+
+- Harbor Pine Media is at its $25,000 cap. Under the what-if it is at the $20,000 cap, down $5,000.
+- Northgate Deals goes from 30% to 32%, and its payout from $17,598.89 to $18,772.15, up $1,173.26.
+- Copperline Creators is at its $10,000 guarantee on both sides.
+- With only `2` typed, the total payout is $104,344.91. With only the `20000` cap it is $94,971.29.
+- With only `10` typed for the tier boundaries, one payout changes. Sable Creek Studio's tiers become `20% to 11000; 30% to 55000; 40% above`, and its payout goes from $16,268.00 to $15,668.00.
+
+#### Several periods in one run
+
+Under the comparison, **Several periods in one run** takes one CSV that holds several periods, with the period on every row. Each period is worked out in turn, and what a partner carries out of one period comes into its next one.
+
+| Column | What it holds |
+|---|---|
+| Partner name | Matched from period to period by name, ignoring letter case and spaces at either end. |
+| Period | The name of the period the row belongs to, such as `2026-03`. |
+| Gross revenue | Read by the same strict amount reader as the partner file. Below zero is a refund. |
+
+The page guesses the three columns from the headers and you can change each one. When no header names a period, you choose the column yourself. The file's terms, held balance, payment hold, currency, and adjustment columns are picked by their headers, as they are for last period's file, and the note names the ones it used.
+
+- **Up to 24 periods.** A column with more is refused. It is not cut short.
+- **The order of the periods.** Names written as a year, a year and month, a date, a year and quarter, or a year and week (`2026`, `2026-03`, `2026-03-31`, `2026-Q1`, `2026-W09`) run in that order, wherever they are in the file. So do names that are all whole numbers. Any other names, such as `March`, run in the order they first appear in the file. The page says which order it used.
+- Two cells name the same period when they match after ignoring letter case and spaces at either end. A name is kept as one line of up to 40 characters.
+- **Balances flow by the rules of one period.** What a partner carries out of a period, a held balance or a negative one, is the balance it brings into the next period it has a row in. A balance under the threshold is paid once the total clears it. A negative balance comes off first.
+- A balance in the file is used only in the first period a partner is paid in. After that the carried balance takes its place, so nothing is counted twice.
+- A partner with no row in a period keeps its balance for a later one. So does a partner that is skipped in a period.
+- Rows of the same partner in one period are always added up, whatever the choice for the main file. A balance belongs to a partner, not to a row.
+- Each period uses the deal on the page, the default withholding, the rates you typed, and any applied what-if. The adjustments file names no period, so it is not used. An adjustment column in the periods file is.
+- A hold in the file stops that period's payment, and the amount flows into the next period.
+- A row with no period, or with no partner name, cannot be placed. It is listed with its row number and the reason, and so is a partner that is skipped in one period.
+- The page shows the totals of the run, one row per period with running totals, and one line per partner per period: gross revenue, payout, balance brought in, paid now, balance carried forward, the partner's running total payout and running total paid, and the status. The page shows the first 100 lines.
+- **Download the periods as CSV** saves `period-run.csv` with every line and these columns: Partner, Period, Gross revenue, Payout, Balance brought in, Paid now, Balance to carry forward, Running total payout, Running total paid, Status, Rows added up.
+- Paid is before withholding.
+- The periods file is separate from the partner file. Loading it changes nothing about the payouts above.
+
+Example from the sample periods file, with the deal the page opens with: 23 rows make 3 periods and 8 partners.
+
+| Period | Partners paid or held | Gross revenue | Total payout | Paid now | Held balance carried forward | Running total payout |
+|---|---|---|---|---|---|---|
+| 2026-01 | 7 | $148,150.50 | $42,843.49 | $42,655.89 | $406.10 | $42,843.49 |
+| 2026-02 | 6 | $150,860.00 | $45,626.70 | $45,034.80 | $798.00 | $88,470.19 |
+| 2026-03 | 8 | $153,550.00 | $43,681.75 | $44,442.70 | $37.05 | $132,151.94 |
+
+- Over the run $132,151.94 of payout is worked out, $132,133.39 is paid, and $37.05 is still held after the last period.
+- Old Mill Weekly has a $1,000 threshold. Its $342.00 is held in the first period, $427.50 more makes $769.50 held in the second, and $399.00 more makes $1,168.50, which is paid in the third.
+- Vireo Wellness Notes brings in $18.50 from the file. $17.10 makes $35.60, held. $19.95 more makes $55.55, paid in the second period. Its $25.65 in the third is held again.
+- Bramble Quay Deals ends the first period at -$200.00 after a clawback. In the second its $500 guarantee pays $300.00 after the negative balance.
+- Pikes Ridge Outdoors has $28.50 held in the first period and a row that cannot be read in the second, so it is left out there. In the third its $34.20 and the $28.50 make $62.70, which is paid.
+- Harbor Pine Media is at its $25,000 cap each period. Its running total is $25,000, $50,000, then $75,000.
+
 #### Compare with last period
 
 Under the partner table, **Compare with last period** takes a second CSV. It can be either of these.
@@ -510,11 +587,16 @@ Compared with the sample last period, each row its own payout:
 - **Tie a refund to the sale it reverses.** A refund lowers this period's revenue. The page does not know which earlier period the sale was in or what rate it was paid at.
 - **Refunds or a negative balance in the one-deal form.** The form at the top takes revenue and a held balance of zero or more. Refunds, adjustments, and negative balances are read from a partner file.
 - **Predict revenue.** The next period estimate is your own assumption run through the payout rules. The page fits no trend, knows no seasonality, and gives no range or confidence.
-- **Estimate more than one period ahead.** The estimate is the next period only.
+- **Estimate more than one period ahead.** The estimate is the next period only. The several periods run works out periods you have revenue for. It does not estimate any.
+- **Keep an applied what-if.** It lasts until you remove it, load a new partner file, or reload the page. Nothing is saved.
+- **A what-if per partner.** The three what-if fields apply to every partner. To change one partner's terms, change its row in the file.
+- **A what-if on deductions, the guarantee, or the threshold.** The what-if moves share rates, tier boundaries, and the cap. For the rest, change the deal on the page or the file.
+- **Sort period names it cannot read as dates or numbers.** Names such as `March` or `Jan 2026` run in the order they first appear in the file.
+- **Statements for the several periods run.** Statements, the estimate, and the comparison with last period are for the partner file.
 - **Estimate in the one-deal form.** The estimate is for a partner file. For one deal, the chart shows the payout across revenue.
 - **Estimate under the proposed deal.** The estimate uses each partner's current terms.
 - **Guess at next period's adjustments or holds.** The estimate has no clawbacks or bonuses and takes every hold as released.
-- **Compare more than two periods.** The comparison is this period against one other file.
+- **Compare more than two periods side by side.** The comparison is this period against one other file. The several periods run lists each period, with no change columns.
 - **Match renamed partners across periods.** A partner whose name changed shows as one that dropped out and one that is new.
 - **Tax or accounting treatment.** This is a planning tool. Withholding here is a percent you type, taken off a payment. It is not tax advice. The page does not know whether any withholding applies, at what rate, or how to report or pay over what was withheld. Check the output against your contract before you pay anyone.
 - **Say why a payment is on hold, or release it.** A hold is a yes in the file for one period. The page keeps no reason and no history.
@@ -538,14 +620,14 @@ node --test
 | File | What it is |
 |---|---|
 | `index.html` | The page |
-| `payout.js` | The revenue share math: tiers, guarantee, cap, threshold, held and negative balances, refunds and clawbacks, payment holds, withholding, currency conversion, terms and tiers per partner, adding up rows, an adjustments file, payout concentration, the next period estimate, statement lines, the comparison of two deals and of two periods, break-even, and the chart series |
+| `payout.js` | The revenue share math: tiers, guarantee, cap, threshold, held and negative balances, refunds and clawbacks, payment holds, withholding, currency conversion, terms and tiers per partner, adding up rows, an adjustments file, payout concentration, the next period estimate, the what-if, the several periods run, statement lines, the comparison of two deals and of two periods, break-even, and the chart series |
 | `csv.js` | Reads and writes CSV, with no dependencies |
 | `app.js` | Connects the page to the math |
 | `summary.js` | Builds the Markdown summaries and escapes every value in them |
-| `sample.js` | Made-up partners for the sample buttons: this period's partner file, an adjustments file, and last period's payouts file |
+| `sample.js` | Made-up partners for the sample buttons: this period's partner file, an adjustments file, last period's payouts file, and a file with three periods |
 | `guard.js` | Keeps the page hidden if another site tries to embed it |
 | `style.css` | Styles, light and dark |
-| `test/` | Tests for the math, the clawback rules, holds and withholding, currency conversion, the period comparison, the adjustments file, payout concentration, the next period estimate, the CSV reader, the sample files' numbers, the Markdown summaries, and the security promises |
+| `test/` | Tests for the math, the clawback rules, holds and withholding, currency conversion, the period comparison, the adjustments file, payout concentration, the next period estimate, the what-if, the several periods run, the CSV reader, the sample files' numbers, the Markdown summaries, and the security promises |
 
 ## Want payouts that run themselves?
 
@@ -574,6 +656,10 @@ This is one of a series of open source tools. Each one is free, has no signup, a
 | [ICP Account Scorer](https://seankhenry.com/tools/icp-account-scorer) | Scores every account in a CSV from 0 to 100 against your ideal customer profile, with a tier and the reasons. Runs in the browser. | [Source](https://github.com/shenrydev/ICP-account-scorer) |
 | [Reverse Funnel Calculator](https://seankhenry.com/tools/reverse-funnel-calculator) | Works backwards from a revenue target to the deals, meetings and leads it takes, and the latest date each must exist. Runs in the browser. | [Source](https://github.com/shenrydev/reverse-funnel-calculator) |
 | [Pipeline Coverage Calculator](https://seankhenry.com/tools/pipeline-coverage-calculator) | Says whether you have enough pipeline to hit the number, and how much more you need if not. Runs in the browser. | [Source](https://github.com/shenrydev/pipeline-coverage-calculator) |
+| [Account Research Brief](https://seankhenry.com/tools/account-research-brief) | Paste what you already have about one account and get a one-page brief with fixed sections, every signal quoted from your own text. Runs in the browser. | [Source](https://github.com/shenrydev/account-research-brief) |
+| [Call Transcript to CRM Notes](https://seankhenry.com/tools/call-transcript-to-crm-notes) | Paste one sales call transcript and get CRM-ready notes with fixed sections, every next step quoted from the transcript. Runs in the browser. | [Source](https://github.com/shenrydev/call-transcript-to-crm-notes) |
+| [Sales Capacity Planner](https://seankhenry.com/tools/sales-capacity-planner) | How many reps you need, hired by when, to hit the number, from your own quota, ramp, attrition and hiring plan. Runs in the browser. | [Source](https://github.com/shenrydev/sales-capacity-planner) |
+| [CAC Payback and LTV Calculator](https://seankhenry.com/tools/cac-payback-ltv-calculator) | What a customer costs to win, how long it takes to earn that back, and what a customer is worth, with the definition used shown. Runs in the browser. | [Source](https://github.com/shenrydev/cac-payback-ltv-calculator) |
 
 Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
