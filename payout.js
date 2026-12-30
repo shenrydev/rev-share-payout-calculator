@@ -828,6 +828,12 @@
   // options.carried: only forecast sets it. A Map from a row's index to the
   // balance that partner brings in. It takes the place of the balance in the
   // file, and no hold is applied.
+  // options.balances: only periodRun sets it. A Map from a partner's name, as
+  // partnerKey writes it, to the balance that partner brings in. It takes
+  // the place of the balance in the file for the partners it names.
+  // options.changes: a list of what-if changes, each applied in turn to the
+  // terms a partner ended up with. See changeDeal. A partner whose terms
+  // cannot take a change is skipped and listed.
   // A row whose gross is not a usable number, whose currency has no rate, or
   // whose terms are not usable, is skipped, counted, and listed in problems
   // with the reason. When rows are added up, a partner is skipped whole, and
@@ -861,6 +867,8 @@
   function batch(deal, rows, options) {
     var combine = Boolean(options && options.combine);
     var carried = options && options.carried instanceof Map ? options.carried : null;
+    var balances = options && options.balances instanceof Map ? options.balances : null;
+    var changes = options && Array.isArray(options.changes) ? options.changes : [];
     var totals = {
       gross: 0,
       net: 0,
@@ -922,6 +930,21 @@
       if (own && carried) {
         own.balance = carried.has(index) ? carried.get(index) : 0;
         own.hold = false;
+      }
+      // In a run of several periods, a partner seen in an earlier period
+      // brings in what that period carried, not what the file says.
+      if (own && balances && balances.has(partnerKey(row.partner))) {
+        own.balance = balances.get(partnerKey(row.partner));
+        own.balanceFromFile = false;
+      }
+      // A what-if changes the terms each partner ended up with.
+      if (own && own.deal) {
+        changes.forEach(function (change) {
+          if (!own.deal) return;
+          var changed = changeDeal(own.deal, change);
+          own.deal = changed.deal;
+          reasons = reasons.concat(changed.errors);
+        });
       }
       if (reasons.length) {
         var problem = { index: index, partner: row.partner, reason: reasons.join(", ") };
@@ -1511,6 +1534,331 @@
     return { rows: out, totals: totals, problems: problems, left: problems.length };
   }
 
+  // A what-if: the terms changed by a few plain knobs, to set next to the
+  // payouts as they are.
+  // change: { points, boundary, cap }, each optional.
+  //   points: added to the share rate, in percentage points. For tiers it is
+  //           added to the rate of every tier. Minus 2 turns 30% into 28%.
+  //   boundary: moves every tier boundary by this percent. Plus 10 turns
+  //             "to 10000" into "to 11000". A flat rate has none to move.
+  //   cap: a cap in place of the one the deal has, or of none.
+  // Everything else in the deal stays as it is.
+  // Returns { deal, errors }. deal is null when the change cannot be used
+  // for this deal: a rate that would leave 0 to 100, or a cap under the
+  // guarantee. A change is never trimmed to fit.
+  function changeDeal(deal, change) {
+    var errors = [];
+    var out = Object.assign({}, deal);
+    var points = change && isNumber(change.points) ? change.points : 0;
+    var boundary = change && isNumber(change.boundary) ? change.boundary : 0;
+    if (points !== 0) {
+      var moved = function (rate) {
+        // Rates are written to at most a few decimals. This keeps 30 + 0.1
+        // from turning into 30.099999999999998.
+        return Math.round((rate + points) * 1e9) / 1e9;
+      };
+      var rates = deal.model === "flat" ? [moved(deal.rate)] : deal.tiers.map(function (tier) {
+        return moved(tier.rate);
+      });
+      if (rates.some(function (rate) { return rate > 100; })) errors.push("the share rate with the what-if change is over 100%");
+      else if (rates.some(function (rate) { return rate < 0; })) errors.push("the share rate with the what-if change is below 0%");
+      else if (deal.model === "flat") out.rate = rates[0];
+      else {
+        out.tiers = deal.tiers.map(function (tier, index) {
+          return { upTo: tier.upTo, rate: rates[index] };
+        });
+      }
+    }
+    if (boundary !== 0 && deal.model === "tiered") {
+      var factor = 1 + boundary / 100;
+      var tiers = (out.tiers || deal.tiers).map(function (tier) {
+        return { upTo: tier.upTo === null ? null : Math.round(tier.upTo * factor * 100) / 100, rate: tier.rate };
+      });
+      var rising = tiers.every(function (tier, index) {
+        return tier.upTo === null || (tier.upTo > 0 && tier.upTo <= MAX_MONEY && (index === 0 || tier.upTo > tiers[index - 1].upTo));
+      });
+      if (factor <= 0 || !rising) errors.push("the tiers cannot be moved by the what-if change");
+      else out.tiers = tiers;
+    }
+    if (change && isNumber(change.cap)) {
+      if (change.cap < 0 || change.cap > MAX_MONEY) errors.push("the what-if cap is not a usable amount");
+      else if (change.cap < deal.guarantee) errors.push("the what-if cap is lower than the minimum guarantee");
+      else out.cap = change.cap;
+    }
+    return { deal: errors.length ? null : out, errors: errors };
+  }
+
+  // The most a what-if moves a share rate, in points, either way.
+  var MAX_POINTS = 100;
+
+  // Reads the three what-if fields as typed. Each is text and may be blank.
+  //   points: "2", "+2", "-1.5". From minus MAX_POINTS to MAX_POINTS.
+  //   boundary: a percent, read the way an expected change is. See
+  //             readGrowth. It must be above minus 100.
+  //   cap: an amount of zero or more.
+  // Returns { change, errors, blank }. change is null when any field cannot
+  // be used or all three are blank. errors maps a field name to fixed text
+  // that never repeats what was typed. A zero is the same as a blank.
+  function readChange(fields) {
+    var errors = {};
+    var change = {};
+    function text(value) {
+      return value === null || value === undefined ? "" : String(value).trim();
+    }
+    var points = text(fields && fields.points);
+    if (points !== "") {
+      var value = parseAmount(points.replace(/^\+(?=[\d.])/, ""));
+      if (isNaN(value)) errors.points = "the change in the share rate is not a number";
+      else if (Math.abs(value) > MAX_POINTS) errors.points = "the change in the share rate is more than " + MAX_POINTS + " points";
+      else if (value !== 0) change.points = value;
+    }
+    var boundary = readGrowth(fields && fields.boundary);
+    if (boundary.error) errors.boundary = "the change in the tier boundaries is not a usable percent";
+    else if (!boundary.blank && boundary.value <= -100) errors.boundary = "the change in the tier boundaries must be above minus 100%";
+    else if (!boundary.blank && boundary.value !== 0) change.boundary = boundary.value;
+    var cap = text(fields && fields.cap);
+    if (cap !== "") {
+      var amount = parseAmount(cap);
+      if (isNaN(amount) || amount < 0) errors.cap = "the what-if cap is not an amount of zero or more";
+      else if (amount > MAX_MONEY) errors.cap = "the what-if cap is too large";
+      else change.cap = amount;
+    }
+    var bad = Object.keys(errors).length > 0;
+    var blank = !bad && Object.keys(change).length === 0;
+    return { change: bad || blank ? null : change, errors: errors, blank: blank };
+  }
+
+  // Sets the payouts as they are next to the payouts under a what-if change
+  // to the terms. Nothing else moves: the same revenue, refunds,
+  // adjustments, balances, holds, withholding rates, and currency rates.
+  // deal, rows, options: what batch was given. current: what it returned.
+  // change: see changeDeal. It is applied after any change already in
+  // options.changes.
+  // Returns { rows, totals, problems, left, moved }.
+  // rows: one per partner paid now that the change can be used for:
+  //   { partner, index, current, next, deal, nextDeal }. current and next
+  //   are results of calculate, deal and nextDeal the terms on each side.
+  // totals: { partners, current, next }, each side { payout, keep, payable,
+  //   carry } added up over rows, so both sides cover the same partners.
+  // problems: [{ index, partner, reason }] for partners with no what-if.
+  //   left counts them. moved counts the partners whose payout changes by
+  //   half a cent or more.
+  function whatIf(deal, rows, options, current, change) {
+    var before = options && Array.isArray(options.changes) ? options.changes : [];
+    var later = batch(deal, rows, Object.assign({}, options, { changes: before.concat([change]) }));
+    var byIndex = new Map();
+    later.rows.forEach(function (item) {
+      byIndex.set(item.index, item);
+    });
+    var reasons = new Map();
+    later.problems.forEach(function (problem) {
+      reasons.set(problem.index, problem.reason);
+    });
+    function side() {
+      return { payout: 0, keep: 0, payable: 0, carry: 0 };
+    }
+    function add(total, result) {
+      total.payout += result.payout;
+      total.keep += result.keep;
+      total.payable += result.payable;
+      total.carry += result.carry;
+    }
+    var totals = { partners: 0, current: side(), next: side() };
+    var out = [];
+    var problems = [];
+    var moved = 0;
+    current.rows.forEach(function (item) {
+      var next = byIndex.get(item.index);
+      if (!next) {
+        problems.push({ index: item.index, partner: item.partner, reason: reasons.get(item.index) || "the what-if could not be worked out" });
+        return;
+      }
+      out.push({ partner: item.partner, index: item.index, current: item.result, next: next.result, deal: item.deal, nextDeal: next.deal });
+      totals.partners++;
+      add(totals.current, item.result);
+      add(totals.next, next.result);
+      if (Math.abs(next.result.payout - item.result.payout) >= ZERO) moved++;
+    });
+    return { rows: out, totals: totals, problems: problems, left: problems.length, moved: moved };
+  }
+
+  // The most periods one run works out, and the longest period name kept.
+  var MAX_PERIODS = 24;
+  var MAX_PERIOD_NAME = 40;
+
+  // A period cell as one short line of text.
+  function periodName(cell) {
+    var text = cell === null || cell === undefined ? "" : String(cell);
+    text = text.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, " ").trim();
+    return text.length > MAX_PERIOD_NAME ? text.slice(0, MAX_PERIOD_NAME).trim() : text;
+  }
+
+  // Works out several periods in one run, with each partner's balance
+  // flowing from one period into the next.
+  // deal, options: as for batch. rows: as for batch, each with period as
+  // well, the text of a period cell.
+  // Periods: two cells name the same period when they match after ignoring
+  // letter case and spaces at either end. When every name is a year, a year
+  // and month, a date, a year and quarter, or a year and week, written
+  // 2026, 2026-03, 2026-03-31, 2026-Q1, or 2026-W09, the periods run in that
+  // order. So do names that are all whole numbers. Any other names run in
+  // the order they first appear in the file. At most MAX_PERIODS periods.
+  // Each period is worked out by batch with the rows of each partner added
+  // up, since a balance belongs to a partner and not to a row.
+  // Balances follow the rules of one period, carried on:
+  //   What a partner carries out of a period, held or negative, is the
+  //   balance it brings into the next period it has a row in.
+  //   A balance in the file is used only in the first period a partner is
+  //   paid in. After that the carried balance takes its place, so it is
+  //   never counted twice.
+  //   A partner with no row in a period, or one skipped there, keeps its
+  //   balance for a later period.
+  // A row with no period or no partner name cannot be placed and is listed.
+  // Returns { error } when there are more than MAX_PERIODS periods, with
+  // count as well. Otherwise { periods, partners, lines, problems, totals,
+  // order }.
+  // periods: [{ name, partners, gross, payout, payable, carry, owed,
+  //   skipped, runningPayout, runningPaid }] in order. carry is the held
+  //   balance every partner has once that period is done, and owed the
+  //   negative balance, the partners with no row in it included. The
+  //   running totals add up the periods so far.
+  // partners: [{ partner, periods, gross, payout, payable, carry }] in the
+  //   order they first appear. periods counts the periods the partner was
+  //   paid in, and carry is the balance it holds after its last one.
+  // lines: one per partner per period it was paid in, partner by partner:
+  //   { partner, period, periodIndex, result, count, runningPayout,
+  //   runningPaid }. result is what calculate returned.
+  // problems: [{ index, partner, period, reason }]. index is the row in the
+  //   file, counted from 0.
+  // totals: { partners, gross, payout, payable, carry, owed }. carry and
+  //   owed add up what every partner holds at the end of the run.
+  // order: "sorted" or "file".
+  function periodRun(deal, rows, options) {
+    var problems = [];
+    var names = [];
+    var byName = new Map();
+    rows.forEach(function (row, index) {
+      var name = periodName(row.period);
+      if (name === "") {
+        problems.push({ index: index, partner: row.partner, period: "", reason: "the row has no period" });
+        return;
+      }
+      if (partnerKey(row.partner) === "") {
+        problems.push({ index: index, partner: row.partner, period: name, reason: "the row has no partner name, so no balance can be carried for it" });
+        return;
+      }
+      var key = name.toLowerCase();
+      var period = byName.get(key);
+      if (!period) {
+        period = { name: name, rows: [], indexes: [] };
+        byName.set(key, period);
+        names.push(period);
+      }
+      period.rows.push(row);
+      period.indexes.push(index);
+    });
+    if (names.length > MAX_PERIODS) return { error: "too many periods", count: names.length };
+    var dated = names.every(function (period) {
+      return /^\d{4}(-(\d{2}(-\d{2})?|Q[1-4]|W\d{2}))?$/i.test(period.name);
+    });
+    var numbered = names.every(function (period) {
+      return /^\d{1,9}$/.test(period.name);
+    });
+    if (numbered && !dated) {
+      names.sort(function (a, b) {
+        return Number(a.name) - Number(b.name);
+      });
+    } else if (dated) {
+      names.sort(function (a, b) {
+        var left = a.name.toUpperCase();
+        var right = b.name.toUpperCase();
+        return left < right ? -1 : left > right ? 1 : 0;
+      });
+    }
+    var balances = new Map();
+    var partners = [];
+    var byKey = new Map();
+    var cells = [];
+    var periods = [];
+    var runningPayout = 0;
+    var runningPaid = 0;
+    names.forEach(function (period, periodIndex) {
+      var result = batch(deal, period.rows, Object.assign({}, options, { combine: true, balances: balances, carried: null }));
+      result.problems.forEach(function (problem) {
+        var entry = { index: period.indexes[problem.index], partner: problem.partner, period: period.name, reason: problem.reason };
+        if (problem.count > 1) entry.count = problem.count;
+        problems.push(entry);
+      });
+      var held = 0;
+      var owed = 0;
+      result.rows.forEach(function (item) {
+        var key = partnerKey(item.partner);
+        var partner = byKey.get(key);
+        if (!partner) {
+          partner = { partner: partnerName(item.partner), periods: 0, gross: 0, payout: 0, payable: 0, carry: 0, order: partners.length };
+          byKey.set(key, partner);
+          partners.push(partner);
+        }
+        partner.periods++;
+        partner.gross += item.result.gross;
+        partner.payout += item.result.payout;
+        partner.payable += item.result.payable;
+        partner.carry = item.result.carry;
+        balances.set(key, item.result.carry);
+        cells.push({
+          partner: partner.partner,
+          order: partner.order,
+          period: period.name,
+          periodIndex: periodIndex,
+          result: item.result,
+          count: item.count,
+          runningPayout: partner.payout,
+          runningPaid: partner.payable,
+        });
+      });
+      // What every partner holds once this period is done, the ones with no
+      // row in it included.
+      balances.forEach(function (balance) {
+        if (balance > 0) held += balance;
+        else owed += balance;
+      });
+      runningPayout += result.totals.payout;
+      runningPaid += result.totals.payable;
+      periods.push({
+        name: period.name,
+        partners: result.totals.partners,
+        gross: result.totals.gross,
+        payout: result.totals.payout,
+        payable: result.totals.payable,
+        carry: held,
+        owed: owed,
+        skipped: result.skipped,
+        runningPayout: runningPayout,
+        runningPaid: runningPaid,
+      });
+    });
+    // Partner by partner, each one's periods in order.
+    cells.sort(function (a, b) {
+      return a.order - b.order || a.periodIndex - b.periodIndex;
+    });
+    var totals = { partners: partners.length, gross: 0, payout: 0, payable: 0, carry: 0, owed: 0 };
+    partners.forEach(function (partner) {
+      totals.gross += partner.gross;
+      totals.payout += partner.payout;
+      totals.payable += partner.payable;
+      if (partner.carry > 0) totals.carry += partner.carry;
+      else totals.owed += partner.carry;
+      delete partner.order;
+    });
+    cells.forEach(function (cell) {
+      delete cell.order;
+    });
+    problems.sort(function (a, b) {
+      return a.index - b.index;
+    });
+    return { periods: periods, partners: partners, lines: cells, problems: problems, totals: totals, order: dated || numbered ? "sorted" : "file" };
+  }
+
   // What is paid after withholding, as shown: the amount due to the cent less
   // the amount withheld to the cent. Shown amounts are each rounded, so the
   // paid figure is taken from the other two, and the three always agree.
@@ -1545,6 +1893,13 @@
     readGrowth: readGrowth,
     tidyZero: tidyZero,
     forecast: forecast,
+    changeDeal: changeDeal,
+    readChange: readChange,
+    whatIf: whatIf,
+    periodRun: periodRun,
+    MAX_POINTS: MAX_POINTS,
+    MAX_PERIODS: MAX_PERIODS,
+    MAX_PERIOD_NAME: MAX_PERIOD_NAME,
     MAX_GROWTH: MAX_GROWTH,
     MAX_NOTE: MAX_NOTE,
     parseAmount: parseAmount,

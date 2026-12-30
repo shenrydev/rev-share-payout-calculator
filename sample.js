@@ -46,6 +46,40 @@
         "Vireo Wellness Notes,to be confirmed,Disputed order",
       ].join("\n"),
     },
+    // Three made-up periods in one file, for "Several periods in one run".
+    // One partner is held under its threshold for two periods and paid in
+    // the third, one brings in a held balance, one starts with a clawback,
+    // one has two rows in a period, one has a row that is skipped, and one
+    // joins in the second period.
+    periods: {
+      name: "sample-three-periods.csv",
+      text: [
+        "Partner,Period,Gross Revenue,Share Rate %,Minimum Guarantee,Payout Cap,Payout Threshold,Held Balance,Adjustment",
+        'Harbor Pine Media,2026-01,"$84,200.00",35%,,"$25,000",,,',
+        'Northgate Deals,2026-01,"$61,750.50",,,,,,',
+        'Old Mill Weekly,2026-01,"$1,200.00",,,,"$1,000",,',
+        "Vireo Wellness Notes,2026-01,$60.00,,,,,$18.50,",
+        "Bramble Quay Deals,2026-01,$640.00,,$500,,,,-$700.00",
+        "Fennel Yard Guides,2026-01,$90.00,,,,,,",
+        "Fennel Yard Guides,2026-01,$110.00,,,,,,",
+        "Pikes Ridge Outdoors,2026-01,$100.00,,,,,,",
+        'Harbor Pine Media,2026-02,"$79,600.00",35%,,"$25,000",,,',
+        'Northgate Deals,2026-02,"$66,300.00",,,,,,',
+        'Old Mill Weekly,2026-02,"$1,500.00",,,,"$1,000",,',
+        "Vireo Wellness Notes,2026-02,$70.00,,,,,,",
+        "Bramble Quay Deals,2026-02,$640.00,,$500,,,,",
+        "Pikes Ridge Outdoors,2026-02,pending,,,,,,",
+        'Osprey Lane Digest,2026-02,"$2,750.00",,,,,,',
+        'Harbor Pine Media,2026-03,"$88,000.00",35%,,"$25,000",,,',
+        'Northgate Deals,2026-03,"$58,900.00",,,,,,',
+        'Old Mill Weekly,2026-03,"$1,400.00",,,,"$1,000",,',
+        "Vireo Wellness Notes,2026-03,$90.00,,,,,,",
+        'Bramble Quay Deals,2026-03,"$1,900.00",,$500,,,,',
+        "Pikes Ridge Outdoors,2026-03,$120.00,,,,,,",
+        'Osprey Lane Digest,2026-03,"$3,100.00",,,,,,',
+        "Fennel Yard Guides,2026-03,$40.00,,,,,,",
+      ].join("\n"),
+    },
     // A payouts file as this page writes it, for the same made-up partners one
     // period earlier. It was made by running the page on invented revenue.
     previous: {
