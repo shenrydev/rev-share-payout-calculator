@@ -131,9 +131,11 @@ test("every download is saved by one function, and no script opens a window", ()
   assert.match(app, /saveCsv\(rows, "partner-payouts\.csv"\)/);
   assert.match(app, /saveCsv\(rows, "partner-statements\.csv"\)/);
   assert.match(app, /saveCsv\(rows, "period-comparison\.csv"\)/);
-  // Three downloads, and each file name is fixed text, never built from a file.
+  assert.match(app, /saveCsv\(rows, "what-if\.csv"\)/);
+  assert.match(app, /saveCsv\(rows, "period-run\.csv"\)/);
+  // Five downloads, and each file name is fixed text, never built from a file.
   const saves = [...app.matchAll(/saveCsv\(([^\n]*)\);/g)].map((m) => m[1]);
-  assert.deepEqual(saves.sort(), ['rows, "partner-payouts.csv"', 'rows, "partner-statements.csv"', 'rows, "period-comparison.csv"']);
+  assert.deepEqual(saves.sort(), ['rows, "partner-payouts.csv"', 'rows, "partner-statements.csv"', 'rows, "period-comparison.csv"', 'rows, "period-run.csv"', 'rows, "what-if.csv"']);
   for (const name of scripts) assert.doesNotMatch(read(name), /window\.open|\.open\(|document\.domain|postMessage|execCommand/, `${name} opens a window or talks to one`);
 });
 
@@ -224,13 +226,14 @@ test("the file size and row limits are still in place", () => {
   assert.match(app, /var MAX_ROWS = 50000;/);
   assert.match(app, /file\.size > MAX_BYTES/);
   assert.match(app, /Csv\.parse\(text, \{ maxRows: MAX_ROWS \}\)/);
-  // The file pickers for last period and for adjustments go through the same
-  // two limits: one reader and one parser for all three.
+  // The file pickers for last period, for adjustments, and for several
+  // periods go through the same two limits: one reader and one parser for
+  // all four.
   assert.equal([...app.matchAll(/Csv\.parse\(/g)].length, 1);
   assert.equal([...app.matchAll(/new FileReader\(/g)].length, 1);
   assert.equal([...app.matchAll(/\.readAsText\(/g)].length, 1);
-  assert.equal([...html.matchAll(/<input[^>]*type="file"/g)].length, 3);
-  assert.equal([...app.matchAll(/loadFile\(event\./g)].length, 4);
+  assert.equal([...html.matchAll(/<input[^>]*type="file"/g)].length, 4);
+  assert.equal([...app.matchAll(/loadFile\(event\./g)].length, 5);
 });
 
 test("no exchange rate is built in, looked up, or filled in", () => {
@@ -488,7 +491,7 @@ test("the adjustments file comes in through the same reader and limits, and adds
   // Amounts are read by the strict amount reader, never by Number or parseFloat.
   assert.match(app, /amount: RevShare\.parseAmount\(row\[amount\]\)/);
   assert.doesNotMatch(app.slice(app.indexOf("function ledgerEntries"), app.indexOf("function renderLedger")), /Number\(row|parseFloat/);
-  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 4);
+  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 6);
 });
 
 test("the sample adjustments hold no contact details", () => {
@@ -522,6 +525,6 @@ test("a hostile cell for the next period estimate is never used, repeated, or wr
   assert.doesNotMatch(JSON.stringify(made), /12\.5%|\$250/);
   // The estimate adds no download, no file reader, and no way out of the page.
   const app = read("app.js");
-  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 4);
+  assert.equal([...app.matchAll(/saveCsv\(/g)].length, 6);
   assert.equal(serialize([["No estimate", "", -0]]), "No estimate,,0");
 });

@@ -492,6 +492,100 @@
           </div>
           <button type="button" id="more" class="button" hidden>Show more partners</button>
 
+          <h3 class="spaced" id="whatif-title">What-if: change the terms and compare</h3>
+          <p class="help">
+            Change a share rate, the tier boundaries, or the cap, and see every partner's payout
+            as it is next to its payout under the change. The change is made to each partner's
+            own terms, the ones from the file included. Revenue, balances, holds, and everything
+            else stay the same. Nothing above changes unless you press Apply.
+          </p>
+          <div class="columns columns-terms">
+            <div class="field">
+              <label for="whatif-points">Change every share rate by (points)</label>
+              <input id="whatif-points" type="text" inputmode="decimal" autocomplete="off" />
+              <p class="help">Such as 2 or -1.5. A 30% share with 2 becomes 32%. For tiers, every tier's rate moves.</p>
+              <p class="error" id="whatif-points-error" role="alert" hidden></p>
+            </div>
+            <div class="field">
+              <label for="whatif-boundary">Move every tier boundary by (%)</label>
+              <input id="whatif-boundary" type="text" inputmode="decimal" autocomplete="off" />
+              <p class="help">Such as 10 or -20. A tier that ends at $10,000 with 10 ends at $11,000. A flat rate has no boundary to move.</p>
+              <p class="error" id="whatif-boundary-error" role="alert" hidden></p>
+            </div>
+            <div class="field">
+              <label for="whatif-cap">Cap for every partner ($)</label>
+              <input id="whatif-cap" type="text" inputmode="decimal" autocomplete="off" />
+              <p class="help">Takes the place of each partner's cap, and caps the partners that have none. Leave blank to keep the caps as they are.</p>
+              <p class="error" id="whatif-cap-error" role="alert" hidden></p>
+            </div>
+          </div>
+          <div id="whatif-applied" hidden>
+            <p id="whatif-applied-note" class="estimate-label" role="status"></p>
+            <div class="actions">
+              <button type="button" id="whatif-undo" class="button">Remove the applied changes</button>
+            </div>
+          </div>
+          <div id="whatif" hidden>
+            <p id="whatif-label" class="estimate-label">
+              A what-if. It is not applied: the payouts, statements, and downloads above still
+              use the terms as they are.
+            </p>
+            <dl class="stats stats-wide">
+              <div>
+                <dt>Partners compared</dt>
+                <dd id="whatif-partners">0</dd>
+              </div>
+              <div>
+                <dt>Total payout, as it is</dt>
+                <dd id="whatif-payout-now">$0</dd>
+              </div>
+              <div>
+                <dt>Total payout, what-if</dt>
+                <dd id="whatif-payout-next">$0</dd>
+              </div>
+              <div>
+                <dt>Difference in payout</dt>
+                <dd id="whatif-payout-change">$0</dd>
+              </div>
+              <div>
+                <dt>You keep, what-if</dt>
+                <dd id="whatif-keep-next">$0</dd>
+              </div>
+              <div>
+                <dt>Paid now, what-if</dt>
+                <dd id="whatif-paid-next">$0</dd>
+              </div>
+            </dl>
+            <p id="whatif-note" class="help"></p>
+            <div id="whatif-problems" hidden>
+              <h4 class="spaced">Partners with no what-if</h4>
+              <ul id="whatif-problem-rows" class="problems"></ul>
+              <p id="whatif-problem-more" class="help" hidden></p>
+            </div>
+            <div class="actions">
+              <button type="button" id="whatif-apply" class="button">Apply the what-if to the payouts</button>
+              <button type="button" id="export-whatif" class="button">Download what-if as CSV</button>
+            </div>
+            <div class="table-wrap">
+              <table aria-describedby="whatif-label">
+                <thead>
+                  <tr>
+                    <th scope="col">Partner</th>
+                    <th scope="col">Terms, as they are</th>
+                    <th scope="col">Terms, what-if</th>
+                    <th scope="col">Payout, as it is</th>
+                    <th scope="col">Payout, what-if</th>
+                    <th scope="col">Difference</th>
+                    <th scope="col">Paid now, as it is</th>
+                    <th scope="col">Paid now, what-if</th>
+                  </tr>
+                </thead>
+                <tbody id="whatif-rows"></tbody>
+              </table>
+            </div>
+            <p id="whatif-more" class="help" hidden></p>
+          </div>
+
           <h3 class="spaced" id="forecast-title">Estimate the next period</h3>
           <p class="help">
             Give an expected change in revenue and see each partner's estimated next payout
@@ -657,6 +751,120 @@
               </table>
             </div>
             <p id="period-more" class="help" hidden></p>
+          </div>
+
+          <h3 class="spaced" id="run-title">Several periods in one run</h3>
+          <p class="help">
+            Load one CSV that holds several periods, with a period on every row, such as
+            2026-01, 2026-02, and 2026-03. Each period is worked out in turn with the deal on
+            the page and the terms in that file, and what a partner carries out of one period,
+            held or negative, comes into its next one. You get each partner's payout per
+            period and a running total. Up to 24 periods.
+          </p>
+          <div class="actions">
+            <label class="button pick" for="run-file">Choose a CSV with several periods</label>
+            <input id="run-file" class="offscreen" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
+            <button type="button" id="run-sample" class="button">Try it with three sample periods</button>
+            <button type="button" id="run-clear" class="button" hidden>Remove the periods file</button>
+            <span id="run-status" class="help" role="status"></span>
+          </div>
+          <p id="run-error" class="error" role="alert" hidden></p>
+          <div id="run" hidden>
+            <div class="columns columns-terms">
+              <div class="field">
+                <label for="run-partner">Periods file, partner name column</label>
+                <select id="run-partner"></select>
+              </div>
+              <div class="field">
+                <label for="run-period">Periods file, period column</label>
+                <select id="run-period"></select>
+                <p class="help">
+                  Names such as 2026-03, 2026-Q1, or whole numbers run in order. Any other
+                  names run in the order they first appear in the file.
+                </p>
+              </div>
+              <div class="field">
+                <label for="run-revenue">Periods file, gross revenue column</label>
+                <select id="run-revenue"></select>
+              </div>
+            </div>
+            <p id="run-note" class="help"></p>
+            <div id="run-results">
+              <dl class="stats stats-wide">
+                <div>
+                  <dt>Periods</dt>
+                  <dd id="run-periods">0</dd>
+                </div>
+                <div>
+                  <dt>Partners</dt>
+                  <dd id="run-partners">0</dd>
+                </div>
+                <div>
+                  <dt>Total payout, all periods</dt>
+                  <dd id="run-payout">$0</dd>
+                </div>
+                <div>
+                  <dt>Paid, all periods</dt>
+                  <dd id="run-paid">$0</dd>
+                </div>
+                <div>
+                  <dt>Held balance after the last period</dt>
+                  <dd id="run-carry">$0</dd>
+                </div>
+                <div id="run-owed-box" hidden>
+                  <dt>Negative balance after the last period</dt>
+                  <dd id="run-owed">$0</dd>
+                </div>
+              </dl>
+              <div id="run-problems" hidden>
+                <h4 class="spaced">Rows left out of the run</h4>
+                <ul id="run-problem-rows" class="problems"></ul>
+                <p id="run-problem-more" class="help" hidden></p>
+              </div>
+              <div class="actions">
+                <button type="button" id="export-run" class="button">Download the periods as CSV</button>
+              </div>
+              <h4 class="spaced" id="run-period-title">Each period</h4>
+              <div class="table-wrap">
+                <table aria-labelledby="run-period-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">Period</th>
+                      <th scope="col">Partners</th>
+                      <th scope="col">Gross revenue</th>
+                      <th scope="col">Total payout</th>
+                      <th scope="col">Paid now</th>
+                      <th scope="col">Held balance carried forward</th>
+                      <th scope="col">Negative balance carried forward</th>
+                      <th scope="col">Running total payout</th>
+                      <th scope="col">Running total paid</th>
+                    </tr>
+                  </thead>
+                  <tbody id="run-period-rows"></tbody>
+                </table>
+              </div>
+              <h4 class="spaced" id="run-partner-title">Each partner, period by period</h4>
+              <div class="table-wrap">
+                <table aria-labelledby="run-partner-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">Partner</th>
+                      <th scope="col">Period</th>
+                      <th scope="col">Gross revenue</th>
+                      <th scope="col">Payout</th>
+                      <th scope="col">Balance brought in</th>
+                      <th scope="col">Paid now</th>
+                      <th scope="col">Balance carried forward</th>
+                      <th scope="col">Running total payout</th>
+                      <th scope="col">Running total paid</th>
+                      <th scope="col">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="run-rows"></tbody>
+                </table>
+              </div>
+              <p id="run-more" class="help" hidden></p>
+            </div>
           </div>
         </div>
       </section>

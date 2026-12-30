@@ -48,6 +48,10 @@
   // The columns of an adjustments file.
   var LEDGER_AMOUNT_PATTERNS = [/^(amount|adjustments?|clawbacks?)$/i, /amount|adjust|clawback|credit|debit/i];
   var LEDGER_NOTE_PATTERNS = [/^(reason|notes?|memo|description)$/i, /reason|note|memo|description/i];
+  // The period column of a file with several periods.
+  var PERIOD_PATTERNS = [/^((pay(out|ment)?|statement|billing)\s*)?(period|month|quarter)$/i, /period/i, /month|quarter/i];
+  // The most what-if changes that can be applied on top of each other.
+  var MAX_APPLIED = 10;
   // The most lines of an adjustments file one statement line spells out.
   var MAX_LEDGER_DETAIL = 10;
 
@@ -329,6 +333,10 @@
     previous: null,
     ledger: null,
     periods: null,
+    run: null,
+    runResult: null,
+    whatIf: null,
+    applied: [],
     rateText: {},
     rateKey: null,
     batch: null,
@@ -850,6 +858,8 @@
       return;
     }
     state.file = file;
+    // A new file starts from its own terms. Nothing applied before is kept.
+    state.applied = [];
     var partnerGuess = guess(file.headers, PARTNER_PATTERNS);
     // Next period's revenue is never taken for this period's.
     var revenueGuess = guess(file.headers, REVENUE_PATTERNS, NEXT_COLUMN.patterns);
@@ -883,6 +893,55 @@
     });
     state.previous = file;
     renderBatch();
+  }
+
+  // A file with several periods. Its partner, period, and revenue columns can
+  // be changed. Its other columns are picked by their headers.
+  function loadRun(text, fileName) {
+    var file = readText(text, fileName, byId("run-error"), byId("run-status"));
+    if (!file) return;
+    var partnerGuess = guess(file.headers, PARTNER_PATTERNS);
+    var revenueGuess = guess(file.headers, REVENUE_PATTERNS, NEXT_COLUMN.patterns);
+    fillSelect("run-partner", file.headers, partnerGuess === -1 ? 0 : partnerGuess);
+    fillSelect("run-period", file.headers, guess(file.headers, PERIOD_PATTERNS), "Choose the period column");
+    fillSelect("run-revenue", file.headers, revenueGuess === -1 ? file.headers.length - 1 : revenueGuess);
+    file.adjust = guess(file.headers, ADJUST_COLUMN.patterns);
+    file.currency = guess(file.headers, CURRENCY_COLUMN.patterns);
+    file.terms = FILE_COLUMNS.concat([HOLD_COLUMN])
+      .map(function (column) {
+        return { name: column.name, index: guess(file.headers, column.patterns) };
+      })
+      .filter(function (column) {
+        return column.index !== -1;
+      });
+    state.run = file;
+    renderBatch();
+  }
+
+  function clearRun() {
+    state.run = null;
+    showError(byId("run-error"), "");
+    byId("run-status").textContent = "";
+    renderBatch();
+    byId("run-sample").focus();
+  }
+
+  // The rows of the periods file as the math wants them, or null when no
+  // period column is chosen yet.
+  function runRows(file) {
+    var period = Number(byId("run-period").value);
+    if (period === -1) return null;
+    var rows = fileRows(file, {
+      partner: Number(byId("run-partner").value),
+      revenue: Number(byId("run-revenue").value),
+      adjust: file.adjust,
+      currency: file.currency,
+      terms: file.terms,
+    });
+    rows.forEach(function (item, index) {
+      item.period = file.rows[index][period];
+    });
+    return rows;
   }
 
   // An adjustments file: a partner, an amount, and a reason on each line.
@@ -1155,6 +1214,9 @@
         fileName: state.file.name,
         ledger: state.batch.ledger,
         forecast: state.forecast,
+        applied: state.applied.length > 0 ? appliedWords() : "",
+        whatIf: state.whatIf ? { result: state.whatIf.result, words: state.whatIf.words } : null,
+        run: state.runResult ? { result: state.runResult, fileName: state.run.name } : null,
       },
       markdownFormat(),
     );
@@ -1233,6 +1295,8 @@
     var file = state.file;
     state.batch = null;
     state.forecast = null;
+    state.whatIf = null;
+    state.runResult = null;
     if (!file) return;
     var withholding = readWithholding();
     var stale = state.current === null || isNaN(withholding);
@@ -1242,6 +1306,9 @@
     byId("export-periods").disabled = stale;
     byId("print-all").disabled = stale;
     byId("batch-markdown").disabled = stale;
+    byId("export-whatif").disabled = stale;
+    byId("whatif-apply").disabled = stale;
+    byId("export-run").disabled = stale;
     if (stale) return;
 
     var fileColumns = FILE_COLUMNS.map(function (column) {
@@ -1287,11 +1354,15 @@
         terms: previous.terms,
       });
     }
-    var hasCurrency = ownCurrency || Boolean(previousRows && previous.currency !== -1);
+    // The file with several periods goes through the same math and rates too.
+    var periodRows = state.run ? runRows(state.run) : null;
+    var hasCurrency = ownCurrency || Boolean(previousRows && previous.currency !== -1) || Boolean(periodRows && state.run.currency !== -1);
     byId("rates").hidden = !hasCurrency;
     var reporting = hasCurrency ? reportingCode() : "";
-    var rates = readRates(hasCurrency ? RevShare.currencyCodes(previousRows ? rows.concat(previousRows) : rows, reporting) : []);
-    var options = { combine: combine, rates: rates, reporting: reporting };
+    var rates = readRates(hasCurrency ? RevShare.currencyCodes(rows.concat(previousRows || [], periodRows || []), reporting) : []);
+    // A what-if that was applied changes the terms of every payout the page
+    // works out from here on.
+    var options = { combine: combine, rates: rates, reporting: reporting, changes: state.applied };
 
     var batch = RevShare.batch(pageDeal, rows, options);
     // The proposed deal is applied to every partner as it is on the page.
@@ -1449,8 +1520,322 @@
     byId("more").hidden = left <= 0;
     byId("more").textContent = "Show " + Math.min(PAGE, left) + " more partners (" + count.format(left) + " left)";
 
+    renderWhatIf(pageDeal, rows, options, batch);
     renderForecast(pageDeal, rows, options, batch, columns);
     renderPeriods(batch, previousRows, options, pageDeal);
+    renderRun(pageDeal, periodRows, options);
+  }
+
+  // The what-if. It is worked out next to the payouts and changes none of
+  // them. Only the Apply button moves it into the payouts.
+
+  // One what-if change in fixed words and numbers.
+  function changeWords(change) {
+    var words = [];
+    if (change.points !== undefined) {
+      var points = Math.round(change.points * 100) / 100;
+      words.push("every share rate " + (points > 0 ? "+" : "") + points + (Math.abs(points) === 1 ? " point" : " points"));
+    }
+    if (change.boundary !== undefined) words.push("every tier boundary " + growthText(change.boundary));
+    if (change.cap !== undefined) words.push("a " + money(change.cap) + " cap for every partner");
+    return words.join(", ");
+  }
+
+  // Every change that was applied, in the order it was applied.
+  function appliedWords() {
+    return state.applied.map(changeWords).join("; then ");
+  }
+
+  function readWhatIf() {
+    var read = RevShare.readChange({ points: byId("whatif-points").value, boundary: byId("whatif-boundary").value, cap: byId("whatif-cap").value });
+    var messages = {
+      points: "Enter a change in points from -" + RevShare.MAX_POINTS + " to " + RevShare.MAX_POINTS + ", such as 2 or -1.5, or leave this blank.",
+      boundary: "Enter a percent above -100 and up to " + count.format(RevShare.MAX_GROWTH) + ", such as 10 or -20, or leave this blank.",
+      cap: "Enter a cap of zero or more, or leave this blank.",
+    };
+    ["points", "boundary", "cap"].forEach(function (name) {
+      var message = read.errors[name] ? messages[name] : "";
+      showError(byId("whatif-" + name + "-error"), message);
+      byId("whatif-" + name).setAttribute("aria-invalid", message ? "true" : "false");
+    });
+    return read.change;
+  }
+
+  function renderWhatIf(pageDeal, rows, options, batch) {
+    var applied = state.applied.length > 0;
+    byId("whatif-applied").hidden = !applied;
+    if (applied) {
+      byId("whatif-applied-note").textContent =
+        "A what-if is applied: " + appliedWords() + ". The payouts, statements, downloads, the estimate, and the several periods on this page use the changed terms. " +
+        "A partner whose terms cannot take a change is skipped and listed above. A new what-if is worked out on top of this.";
+    }
+    var change = readWhatIf();
+    byId("whatif").hidden = !change;
+    if (!change) return;
+    var result = RevShare.whatIf(pageDeal, rows, options, batch, change);
+    state.whatIf = { result: result, change: change, words: changeWords(change) };
+    var now = result.totals.current;
+    var next = result.totals.next;
+    byId("whatif-partners").textContent = count.format(result.totals.partners);
+    byId("whatif-payout-now").textContent = money(now.payout);
+    byId("whatif-payout-next").textContent = money(next.payout);
+    byId("whatif-payout-change").textContent = changeText(next.payout - now.payout, RevShare.percentChange(now.payout, next.payout));
+    byId("whatif-keep-next").textContent = money(next.keep);
+    byId("whatif-paid-next").textContent = money(next.payable);
+    var full = state.applied.length >= MAX_APPLIED;
+    byId("whatif-apply").disabled = full;
+
+    var notes = ["The what-if is " + state.whatIf.words + "."];
+    notes.push("It changes " + count.format(result.moved) + " of the " + plural(result.totals.partners, "payout") + " compared.");
+    notes.push("You keep goes from " + money(now.keep) + " to " + money(next.keep) + ", and paid now from " + money(now.payable) + " to " + money(next.payable) + ".");
+    notes.push("Revenue, refunds, adjustments, balances, holds, and withholding rates are the same on both sides. Paid now is before withholding.");
+    if (result.left > 0) {
+      notes.push(plural(result.left, "partner") + (result.left === 1 ? " has" : " have") + " no what-if and " + (result.left === 1 ? "is" : "are") + " left out of both sides. The reasons are listed below. If you apply the what-if, " + (result.left === 1 ? "that partner is" : "those partners are") + " skipped, not paid on other terms.");
+    }
+    if (full) notes.push("At most " + MAX_APPLIED + " changes can be applied on top of each other. Remove the applied changes to apply another.");
+    byId("whatif-note").textContent = notes.join(" ");
+
+    var problems = byId("whatif-problem-rows");
+    problems.textContent = "";
+    result.problems.slice(0, MAX_PROBLEMS).forEach(function (problem) {
+      problems.appendChild(make("li", "", "Row " + count.format(problem.index + 2) + ", " + (String(problem.partner || "").trim() || "no name") + ": " + problem.reason + "."));
+    });
+    byId("whatif-problems").hidden = result.left === 0;
+    byId("whatif-problem-more").hidden = result.left <= MAX_PROBLEMS;
+    byId("whatif-problem-more").textContent = "And " + plural(result.left - MAX_PROBLEMS, "more partner") + ".";
+
+    var body = byId("whatif-rows");
+    body.textContent = "";
+    function line(className, cells) {
+      var row = make("tr", className);
+      cells.forEach(function (cell, index) {
+        row.appendChild(make("td", index === 1 || index === 2 ? "terms" : "", cell));
+      });
+      body.appendChild(row);
+    }
+    result.rows.slice(0, PAGE).forEach(function (item) {
+      line("", [
+        item.partner,
+        termsText(item.deal),
+        termsText(item.nextDeal),
+        money(item.current.payout),
+        money(item.next.payout),
+        changeText(item.next.payout - item.current.payout, RevShare.percentChange(item.current.payout, item.next.payout)),
+        money(item.current.payable),
+        money(item.next.payable),
+      ]);
+    });
+    if (result.rows.length > 0) {
+      line("total", ["Total", "", "", money(now.payout), money(next.payout), changeText(next.payout - now.payout, RevShare.percentChange(now.payout, next.payout)), money(now.payable), money(next.payable)]);
+    }
+    var left = result.rows.length - PAGE;
+    byId("whatif-more").hidden = left <= 0;
+    byId("whatif-more").textContent = "The table shows the first " + PAGE + " partners. The what-if download has all " + count.format(result.rows.length) + ".";
+  }
+
+  // Moves the what-if into the payouts. The fields are emptied, so the page
+  // does not show the same change a second time on top of itself.
+  function applyWhatIf() {
+    if (!state.whatIf || state.applied.length >= MAX_APPLIED) return;
+    state.applied = state.applied.concat([state.whatIf.change]);
+    ["whatif-points", "whatif-boundary", "whatif-cap"].forEach(function (id) {
+      byId(id).value = "";
+    });
+    state.shown = PAGE;
+    renderBatch();
+    byId("whatif-undo").focus();
+  }
+
+  function undoWhatIf() {
+    state.applied = [];
+    state.shown = PAGE;
+    renderBatch();
+    byId("whatif-points").focus();
+  }
+
+  // The what-if, one row per partner and a total over the partners compared.
+  function exportWhatIf() {
+    if (!state.whatIf || !state.batch) return;
+    var result = state.whatIf.result;
+    var compared = new Map();
+    result.rows.forEach(function (item) {
+      compared.set(item.index, item);
+    });
+    var rows = [
+      ["Partner", "Payout", "What-if payout", "Difference", "Difference %", "Paid now", "What-if paid now", "Balance to carry forward", "What-if balance to carry forward", "Terms", "What-if terms"],
+    ];
+    function percentOf(before, after) {
+      var value = RevShare.percentChange(before, after);
+      return value === null ? "" : cents2(value);
+    }
+    state.batch.current.rows.forEach(function (row) {
+      var item = compared.get(row.index);
+      var now = row.result;
+      if (!item) {
+        rows.push([row.partner, cents2(now.payout), "", "", "", cents2(now.payable), "", cents2(now.carry), "", termsText(row.deal), "No what-if"]);
+        return;
+      }
+      var next = item.next;
+      rows.push([
+        row.partner,
+        cents2(now.payout),
+        cents2(next.payout),
+        cents2(next.payout - now.payout),
+        percentOf(now.payout, next.payout),
+        cents2(now.payable),
+        cents2(next.payable),
+        cents2(now.carry),
+        cents2(next.carry),
+        termsText(item.deal),
+        termsText(item.nextDeal),
+      ]);
+    });
+    var before = result.totals.current;
+    var after = result.totals.next;
+    rows.push([
+      "Total, partners compared",
+      cents2(before.payout),
+      cents2(after.payout),
+      cents2(after.payout - before.payout),
+      percentOf(before.payout, after.payout),
+      cents2(before.payable),
+      cents2(after.payable),
+      cents2(before.carry),
+      cents2(after.carry),
+      "",
+      state.whatIf.words,
+    ]);
+    saveCsv(rows, "what-if.csv");
+  }
+
+  // Several periods in one run. rows is the periods file as rows to work
+  // out, or null when no period column is chosen.
+  function renderRun(pageDeal, rows, options) {
+    var file = state.run;
+    byId("run").hidden = !file;
+    byId("run-clear").hidden = !file;
+    if (!file) return;
+    var run = rows ? RevShare.periodRun(pageDeal, rows, options) : null;
+    var message = "";
+    if (run && run.error) message = "That column holds " + count.format(run.count) + " periods. At most " + RevShare.MAX_PERIODS + " are worked out in one run. Pick another column, or split the file.";
+    showError(byId("run-error"), message);
+    var ready = Boolean(run) && !run.error;
+    byId("run-results").hidden = !ready;
+    if (!ready) {
+      byId("run-note").textContent = rows ? "" : "Choose the column that holds the period of each row.";
+      return;
+    }
+    state.runResult = run;
+    var totals = run.totals;
+    byId("run-periods").textContent = count.format(run.periods.length);
+    byId("run-partners").textContent = count.format(totals.partners);
+    byId("run-payout").textContent = money(totals.payout);
+    byId("run-paid").textContent = money(totals.payable);
+    byId("run-carry").textContent = money(totals.carry);
+    byId("run-owed").textContent = money(totals.owed);
+    byId("run-owed-box").hidden = totals.owed === 0;
+
+    var notes = [];
+    notes.push(run.order === "sorted" ? "The periods run in the order of their names." : "The periods run in the order they first appear in the file.");
+    notes.push("Rows of the same partner in one period are added up. What a partner carries out of a period, held or negative, is the balance it brings into its next one. A balance in the file is used only in the first period a partner is paid in.");
+    notes.push("Each period is worked out with the deal on the page and the rates above.");
+    var used = file.terms.map(function (term) {
+      return file.headers[term.index];
+    });
+    if (file.adjust !== -1) used.push(file.headers[file.adjust]);
+    if (file.currency !== -1) used.push(file.headers[file.currency]);
+    if (used.length > 0) notes.push("These columns of that file are read as well, picked by their headers: " + used.join(", ") + ".");
+    if (state.applied.length > 0) notes.push("The applied what-if changes are used here too.");
+    if (state.ledger) notes.push("The adjustments file names no period, so it is not used here.");
+    notes.push("Paid is before withholding.");
+    if (run.problems.length > 0) notes.push(count.format(run.problems.length) + (run.problems.length === 1 ? " row or partner could not be used and is" : " rows or partners could not be used and are") + " left out. The reasons are listed below. A partner left out of a period keeps its balance for a later one.");
+    if (file.truncated) notes.push("Only the first " + count.format(MAX_ROWS) + " rows were read.");
+    byId("run-note").textContent = notes.join(" ");
+
+    var problems = byId("run-problem-rows");
+    problems.textContent = "";
+    run.problems.slice(0, MAX_PROBLEMS).forEach(function (problem) {
+      var where = "Row " + count.format(problem.index + 2);
+      if (problem.count > 1) where += " and " + plural(problem.count - 1, "more row");
+      where += ", " + (String(problem.partner || "").trim() || "no name");
+      if (problem.period) where += ", period " + problem.period;
+      problems.appendChild(make("li", "", where + ": " + problem.reason + "."));
+    });
+    byId("run-problems").hidden = run.problems.length === 0;
+    byId("run-problem-more").hidden = run.problems.length <= MAX_PROBLEMS;
+    byId("run-problem-more").textContent = "And " + plural(run.problems.length - MAX_PROBLEMS, "more row") + ".";
+
+    function fill(id, lines) {
+      var body = byId(id);
+      body.textContent = "";
+      lines.forEach(function (cells) {
+        var row = make("tr");
+        cells.forEach(function (cell) {
+          row.appendChild(make("td", "", cell));
+        });
+        body.appendChild(row);
+      });
+    }
+    fill(
+      "run-period-rows",
+      run.periods.map(function (period) {
+        return [
+          period.name,
+          count.format(period.partners),
+          money(period.gross),
+          money(period.payout),
+          money(period.payable),
+          money(period.carry),
+          money(period.owed),
+          money(period.runningPayout),
+          money(period.runningPaid),
+        ];
+      }),
+    );
+    fill(
+      "run-rows",
+      run.lines.slice(0, PAGE).map(function (line) {
+        var result = line.result;
+        return [
+          line.partner,
+          line.period,
+          money(result.gross),
+          money(result.payout),
+          money(result.balance),
+          money(result.payable),
+          money(result.carry),
+          money(line.runningPayout),
+          money(line.runningPaid),
+          status(result),
+        ];
+      }),
+    );
+    var left = run.lines.length - PAGE;
+    byId("run-more").hidden = left <= 0;
+    byId("run-more").textContent = "The table shows the first " + PAGE + " lines. The download has all " + count.format(run.lines.length) + ".";
+  }
+
+  // Every partner's periods, one line per partner per period.
+  function exportRun() {
+    if (!state.runResult) return;
+    var rows = [["Partner", "Period", "Gross revenue", "Payout", "Balance brought in", "Paid now", "Balance to carry forward", "Running total payout", "Running total paid", "Status", "Rows added up"]];
+    state.runResult.lines.forEach(function (line) {
+      var result = line.result;
+      rows.push([
+        line.partner,
+        line.period,
+        cents2(result.gross),
+        cents2(result.payout),
+        cents2(result.balance),
+        cents2(result.payable),
+        cents2(result.carry),
+        cents2(line.runningPayout),
+        cents2(line.runningPaid),
+        status(result),
+        line.count,
+      ]);
+    });
+    saveCsv(rows, "period-run.csv");
   }
 
   // The next period estimate. Every amount here comes from the user's own
@@ -2081,6 +2466,21 @@
     renderBatch();
   });
   byId("export-periods").addEventListener("click", exportPeriods);
+  byId("run-file").addEventListener("change", function (event) {
+    loadFile(event.target.files[0], loadRun, byId("run-error"), byId("run-status"));
+    event.target.value = "";
+  });
+  byId("run-sample").addEventListener("click", function () {
+    loadRun(window.RevShareSample.periods.text, window.RevShareSample.periods.name);
+  });
+  byId("run-clear").addEventListener("click", clearRun);
+  byId("export-run").addEventListener("click", exportRun);
+  ["whatif-points", "whatif-boundary", "whatif-cap"].forEach(function (id) {
+    byId(id).addEventListener("input", renderBatch);
+  });
+  byId("whatif-apply").addEventListener("click", applyWhatIf);
+  byId("whatif-undo").addEventListener("click", undoWhatIf);
+  byId("export-whatif").addEventListener("click", exportWhatIf);
   var drop = byId("drop");
   ["dragenter", "dragover"].forEach(function (name) {
     drop.addEventListener(name, function (event) {
@@ -2106,7 +2506,7 @@
   byId("sample").addEventListener("click", function () {
     loadText(window.RevShareSample.text, window.RevShareSample.name);
   });
-  ["col-partner", "col-revenue", "row-mode", "prev-partner", "prev-revenue", "prev-payout", "ledger-partner", "ledger-amount", "ledger-note"]
+  ["col-partner", "col-revenue", "row-mode", "prev-partner", "prev-revenue", "prev-payout", "ledger-partner", "ledger-amount", "ledger-note", "run-partner", "run-period", "run-revenue"]
     .concat(
       FILE_COLUMNS.concat([HOLD_COLUMN, ADJUST_COLUMN, CURRENCY_COLUMN, GROWTH_COLUMN, NEXT_COLUMN]).map(function (column) {
         return column.id;

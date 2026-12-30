@@ -62,6 +62,8 @@
 
   // Said wherever the next period estimate is written.
   var ESTIMATE_NOTE = "An estimate from your own assumption about revenue. It is not a prediction, and nothing here is paid or promised.";
+  // Said wherever a what-if that is not applied is written.
+  var WHAT_IF_NOTE = "A what-if. It is not applied: the totals and the payouts in this summary use the terms as they are.";
   var CLOSING = "An estimate from the Rev Share and Payout Calculator. Not accounting or tax advice.";
 
   // One deal at one revenue figure, as section 1 of the page shows it.
@@ -95,11 +97,15 @@
 
   // Every partner in a file: the terms in use, the totals the page shows, and
   // the partners with the largest payouts. `input` is
-  //   { deal, batch, fileName, ledger, forecast }
+  //   { deal, batch, fileName, ledger, forecast, applied, whatIf, run }
   // where deal is the page's deal with the default withholding rate and batch
   // is what RevShare.batch returned. ledger and forecast are optional: what
   // RevShare.ledgerReport and RevShare.forecast returned. With a forecast,
   // format.basis(basis) gives the words for what an estimate is based on.
+  // applied is the words for a what-if the user applied, or "". whatIf is
+  // { result, words } for one that is not applied: what RevShare.whatIf
+  // returned and the change in words. run is { result, fileName }: what
+  // RevShare.periodRun returned for a file with several periods.
   function batchMarkdown(input, format) {
     var batch = input.batch;
     var totals = batch.totals;
@@ -108,6 +114,9 @@
     var paidAfter = RevShare.afterWithholding(totals.payable, payment.withheld);
     var lines = ["## Rev share payout summary", "", "### Deal terms", ""];
     lines.push(item("Terms on the page", format.terms(input.deal)));
+    // A what-if the user applied changes every payout below, so it is said
+    // with the terms.
+    if (input.applied) lines.push(item("What-if applied to every partner's terms", input.applied));
     if (input.fileName) lines.push("- **File:** " + escapeMarkdown(input.fileName));
     var own = batch.rows.filter(function (row) {
       return row.fromFile && row.fromFile.length > 0;
@@ -196,10 +205,37 @@
         lines.push(tableLine([row[0], format.money(now[row[1]]), format.money(next[row[1]]), signedMoney(next[row[1]] - now[row[1]])]));
       });
     }
+    // A what-if that is on the page and not applied. It sits next to the
+    // totals and never takes their place.
+    var whatIf = input.whatIf;
+    var compared = new Map();
+    var signed = function (value) {
+      return (value > 0 ? "+" : "") + format.money(value);
+    };
+    if (whatIf) {
+      whatIf.result.rows.forEach(function (entry) {
+        compared.set(entry.index, entry);
+      });
+      var before = whatIf.result.totals.current;
+      var after = whatIf.result.totals.next;
+      lines.push("", "### What-if", "", WHAT_IF_NOTE, "");
+      lines.push(item("Change", whatIf.words));
+      lines.push(item("Partners compared", format.count(whatIf.result.totals.partners) + ", " + format.count(whatIf.result.moved) + " with another payout"));
+      if (whatIf.result.left > 0) lines.push(item("Partners with no what-if", format.count(whatIf.result.left) + ", left out of both columns"));
+      lines.push("", tableLine(["", "As it is", "What-if", "Difference"]), "| --- | --- | --- | --- |");
+      [
+        ["Total payout", "payout"],
+        ["You keep", "keep"],
+        ["Paid now", "payable"],
+      ].forEach(function (row) {
+        lines.push(tableLine([row[0], format.money(before[row[1]]), format.money(after[row[1]]), signed(after[row[1]] - before[row[1]])]));
+      });
+    }
     if (top.length > 0) {
       var titles = ["Partner", "Gross revenue", "Payout", "Status", "Paid now"];
       if (withholding) titles.push("Withheld", "Paid after withholding");
       if (forecast) titles.push("Assumption", "Payout, next period (estimate)");
+      if (whatIf) titles.push("Payout, what-if", "Difference, what-if");
       lines.push("", "### Top partners by payout", "", tableLine(titles));
       lines.push(
         "| " + titles.map(function () {
@@ -214,10 +250,50 @@
           var estimate = estimates.get(entry.row.index);
           cells.push(estimate ? format.basis(estimate.basis) : "No estimate", estimate ? format.money(estimate.next.payout) : "");
         }
+        if (whatIf) {
+          var other = compared.get(entry.row.index);
+          cells.push(other ? format.money(other.next.payout) : "No what-if", other ? signed(other.next.payout - result.payout) : "");
+        }
         lines.push(tableLine(cells));
       });
       var rest = ranked.length - top.length;
       if (rest > 0) lines.push("", format.count(rest) + " more " + (rest === 1 ? "partner" : "partners") + " " + (rest === 1 ? "is" : "are") + " not in this table.");
+    }
+    // Several periods worked out in one run, from their own file.
+    var run = input.run;
+    if (run) {
+      var all = run.result.totals;
+      lines.push("", "### Several periods in one run", "");
+      if (run.fileName) lines.push("- **File:** " + escapeMarkdown(run.fileName));
+      lines.push(item("Periods", format.count(run.result.periods.length) + (run.result.order === "sorted" ? ", in the order of their names" : ", in the order they first appear in the file")));
+      lines.push(item("Partners", format.count(all.partners)));
+      lines.push(item("Total payout, all periods", format.money(all.payout)));
+      lines.push(item("Paid, all periods", format.money(all.payable)));
+      lines.push(item("Held balance after the last period", format.money(all.carry)));
+      if (all.owed < 0) lines.push(item("Negative balance after the last period", format.money(all.owed)));
+      if (run.result.problems.length > 0) lines.push(item("Rows or partners left out", format.count(run.result.problems.length)));
+      lines.push("", tableLine(["Period", "Partners", "Gross revenue", "Total payout", "Paid now", "Held balance carried forward", "Running total payout"]), "| --- | --- | --- | --- | --- | --- | --- |");
+      run.result.periods.forEach(function (period) {
+        lines.push(tableLine([period.name, format.count(period.partners), format.money(period.gross), format.money(period.payout), format.money(period.payable), format.money(period.carry), format.money(period.runningPayout)]));
+      });
+      // Largest total payout first. Ties keep the file's order.
+      var leaders = run.result.partners
+        .map(function (partner, index) {
+          return { partner: partner, index: index };
+        })
+        .sort(function (a, b) {
+          return b.partner.payout - a.partner.payout || a.index - b.index;
+        });
+      if (leaders.length > 0) {
+        lines.push("", "Partners by total payout over the run:", "", tableLine(["Partner", "Periods paid in", "Total payout", "Total paid", "Balance after its last period"]), "| --- | --- | --- | --- | --- |");
+        leaders.slice(0, MAX_PARTNERS).forEach(function (entry) {
+          var partner = entry.partner;
+          lines.push(tableLine([partner.partner, format.count(partner.periods), format.money(partner.payout), format.money(partner.payable), format.money(partner.carry)]));
+        });
+        var more = leaders.length - MAX_PARTNERS;
+        if (more > 0) lines.push("", format.count(more) + " more " + (more === 1 ? "partner" : "partners") + " " + (more === 1 ? "is" : "are") + " not in this table.");
+      }
+      lines.push("", "What a partner carries out of a period, held or negative, comes into its next one. Paid is before withholding.");
     }
     lines.push("");
     if (withholding) lines.push("Withholding is arithmetic only, not tax advice.", "");
@@ -230,6 +306,7 @@
     MAX_VALUE: MAX_VALUE,
     MAX_PARTNERS: MAX_PARTNERS,
     ESTIMATE_NOTE: ESTIMATE_NOTE,
+    WHAT_IF_NOTE: WHAT_IF_NOTE,
     escapeMarkdown: escapeMarkdown,
     dealMarkdown: dealMarkdown,
     batchMarkdown: batchMarkdown,
