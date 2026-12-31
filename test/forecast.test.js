@@ -539,7 +539,7 @@ test("an amount that comes to minus zero is written as zero, on the page and in 
   const withCents = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
   const money = (value) => {
     value = tidyZero(value, 2);
-    return Math.abs(value) < 1000 && Math.round(value * 100) % 100 !== 0 ? withCents.format(value) : whole.format(value);
+    return Math.round(value * 100) % 100 !== 0 ? withCents.format(value) : whole.format(value);
   };
   assert.equal(whole.format(-0), "-$0", "the plain format is why this is needed");
   assert.equal(money(-0), "$0");
@@ -552,7 +552,19 @@ test("an amount that comes to minus zero is written as zero, on the page and in 
   assert.equal(money(-0.4), "-$0.40");
   assert.equal(money(-200), "-$200");
   assert.equal(money(12.5), "$12.50");
-  assert.equal(money(1234.4), "$1,234");
+  // Cents show whenever there are any, at any size, so the parts of an amount add up on screen.
+  assert.equal(money(1234.4), "$1,234.40");
+  assert.equal(money(1282.5), "$1,282.50");
+  assert.equal(money(3277.5), "$3,277.50");
+  assert.equal(money(1722.5), "$1,722.50");
+  assert.equal(money(-14672.5), "-$14,672.50");
+  // A whole amount is written as it always was, at any size.
+  assert.equal(money(1234), "$1,234");
+  assert.equal(money(17950), "$17,950");
+  assert.equal(money(999.999), "$1,000");
+  assert.equal(money(1234.004), "$1,234");
+  assert.equal(money(1234.996), "$1,235");
+  assert.equal(money(-5000), "-$5,000");
   assert.ok(Object.is(tidyZero(-0), 0));
   assert.ok(Object.is(tidyZero(-0.4, 0), 0));
   assert.equal(tidyZero(-0.6, 0), -0.6);
@@ -562,6 +574,7 @@ test("an amount that comes to minus zero is written as zero, on the page and in 
   // The page's formatters go through it, and the Markdown uses the page's money formatter.
   const app = read("app.js");
   assert.match(app, /function money\(value\) \{\n\s+value = RevShare\.tidyZero\(value, 2\);/);
+  assert.match(app, /value = RevShare\.tidyZero\(value, 2\);\n\s+return Math\.round\(value \* 100\) % 100 !== 0 \? cents\.format\(value\) : whole\.format\(value\);/);
   assert.match(app, /plain\.format\(RevShare\.tidyZero\(value, 2\)\)/);
   assert.match(app, /money: money,/);
   const format = {

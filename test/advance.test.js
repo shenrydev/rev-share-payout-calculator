@@ -322,7 +322,7 @@ test("the page picks the advance columns by plain headers, and reads its own dow
   assert.equal([...app.matchAll(/guess\(file\.headers, column\.patterns\)/g)].length, 0);
   assert.match(app, /if \(showAdvance\) header\.push\("Advance brought in", "Recoupment %", "Advance recouped this period", "Unrecouped advance balance"\);/);
   assert.match(app, /if \(showAdvance\) line\.push\(cents2\(result\.advance\), result\.advance > 0 \? percentCell\(result\.recoupRate\) : "", cents2\(result\.recouped\), cents2\(result\.advanceLeft\)\);/);
-  assert.match(app, /if \(view\.showAdvance\) rows\[0\]\.push\("Advance brought in", "Advance recouped this period", "Unrecouped advance balance"\);/);
+  assert.match(app, /if \(view\.showAdvance\) rows\[0\]\.push\("Advance brought in", "Recoupment %", "Advance recouped this period", "Unrecouped advance balance"\);/);
   // The periods file reads the two columns by their headers, like its other terms.
   assert.match(app, /file\.terms = FILE_COLUMNS\.concat\(\[HOLD_COLUMN, ADVANCE_COLUMN, RECOUP_COLUMN\]\)/);
   // The page shows the two amounts in the totals, the table, and the statement.
@@ -370,4 +370,104 @@ test("the Markdown summary has the recouped amount and the unrecouped balance, f
   // A run with no advance keeps the seven columns it had.
   const plainRun = batchMarkdown({ deal: flat, batch: current, run: { result: periodRun(flat, [{ partner: "A", period: "1", gross: 1000 }]), fileName: "r.csv" } }, format);
   assert.ok(plainRun.includes("| Period | Partners | Gross revenue | Total payout | Paid now | Held balance carried forward | Running total payout |\n| --- | --- | --- | --- | --- | --- | --- |\n"));
+});
+
+test("in a run the recoupment percent comes along with the advance, and a later period that states one replaces it", () => {
+  const rows = [
+    { partner: "A", period: "2026-01", gross: 6000, terms: { advance: "5000", recoup: "50" } },
+    // Blank cells: the 4,145 that is left is still recouped at 50%, not at 100%.
+    { partner: "A", period: "2026-02", gross: 8000, terms: { advance: "", recoup: "" } },
+    { partner: "A", period: "2026-03", gross: 4000 },
+    // A percent stated later takes over from here on.
+    { partner: "A", period: "2026-04", gross: 4000, terms: { advance: "", recoup: "25" } },
+    { partner: "A", period: "2026-05", gross: 4000, terms: { advance: "", recoup: "" } },
+    // A partner with an advance and no percent anywhere is recouped at 100%, as before.
+    { partner: "B", period: "2026-01", gross: 1000, terms: { advance: "1000", recoup: "" } },
+    { partner: "B", period: "2026-02", gross: 1000, terms: { advance: "", recoup: "" } },
+  ];
+  const run = periodRun(flat, rows);
+  assert.deepEqual(run.problems, []);
+  const of = (partner) => run.lines.filter((line) => line.partner === partner).map((line) => [line.period, line.result.recoupRate, cents(line.result.advance), cents(line.result.recouped), cents(line.result.advanceLeft), cents(line.result.payable)]);
+  assert.deepEqual(of("A"), [
+    ["2026-01", 50, 5000, 855, 4145, 855],
+    ["2026-02", 50, 4145, 1140, 3005, 1140],
+    ["2026-03", 50, 3005, 570, 2435, 570],
+    ["2026-04", 25, 2435, 285, 2150, 855],
+    ["2026-05", 25, 2150, 285, 1865, 855],
+  ]);
+  assert.deepEqual(of("B"), [
+    ["2026-01", 100, 1000, 285, 715, 0],
+    ["2026-02", 100, 715, 285, 430, 0],
+  ]);
+  // Rows of one period that state the percent on one row only agree, as they always did.
+  const split = periodRun(flat, [
+    { partner: "A", period: "1", gross: 3000, terms: { advance: "5000", recoup: "50" } },
+    { partner: "A", period: "1", gross: 3000, terms: { advance: "", recoup: "" } },
+    { partner: "A", period: "2", gross: 8000 },
+  ]);
+  assert.deepEqual(split.lines.map((line) => [line.result.recoupRate, cents(line.result.recouped)]), [[50, 855], [50, 1140]]);
+  // The page and the run download show the percent in use next to what it recouped.
+  const app = read("app.js");
+  assert.match(app, /if \(showAdvance\) lineTitles\.push\("Recoupment %", "Advance recouped this period", "Unrecouped advance balance"\);/);
+  assert.match(app, /if \(showAdvance\) cells\.push\(result\.advance > 0 \? percent\(result\.recoupRate\) : "", money\(result\.recouped\), money\(result\.advanceLeft\)\);/);
+  assert.match(app, /if \(view\.showAdvance\) rows\[0\]\.push\("Advance brought in", "Recoupment %", "Advance recouped this period", "Unrecouped advance balance"\);/);
+  assert.match(app, /if \(view\.showAdvance\) extra\.push\(cents2\(result\.advance\), result\.advance > 0 \? percentCell\(result\.recoupRate\) : "", cents2\(result\.recouped\), cents2\(result\.advanceLeft\)\);/);
+});
+
+test("each row its own payout: rows of one partner draw one advance down in file order, and the totals count it once", () => {
+  const rows = [
+    { partner: "A", gross: 4000, terms: { advance: "500", recoup: "" } },
+    { partner: "B", gross: 4000, terms: { advance: "300", recoup: "" } },
+    { partner: " a ", gross: 4000, terms: { advance: "500", recoup: "" } },
+    { partner: "A", gross: 4000, terms: { advance: "500", recoup: "" } },
+  ];
+  const result = batch(plain, rows);
+  assert.deepEqual(result.problems, []);
+  // 400 of payout on each row. The 500 is recouped once: 400, then the 100 that is left, then nothing.
+  assert.deepEqual(result.rows.map((item) => [item.result.advance, item.result.recouped, item.result.advanceLeft, item.result.payable]), [
+    [500, 400, 100, 0],
+    [300, 300, 0, 100],
+    [100, 100, 0, 300],
+    [0, 0, 0, 400],
+  ]);
+  assert.deepEqual(result.advance, { partners: 2, brought: 800, recouped: 800, recoupedPartners: 3, left: 0 });
+  // Only the first row of a partner brings in the advance its file states.
+  assert.deepEqual(result.rows.map((item) => Boolean(item.advanceFromFile)), [true, true, false, false]);
+  // The same partner is the same ID when rows have one, whatever the names say.
+  const byId = batch(plain, [
+    { id: "P-1", partner: "Old name", gross: 4000, terms: { advance: "500", recoup: "50" } },
+    { id: "P-1", partner: "New name", gross: 4000, terms: { advance: "500", recoup: "" } },
+    { id: "P-2", partner: "New name", gross: 4000, terms: { advance: "500", recoup: "" } },
+    { id: "P-1", partner: "New name", gross: 4000, terms: { advance: "", recoup: "" } },
+  ]);
+  // The percent stated on the first row comes along with the advance.
+  assert.deepEqual(byId.rows.map((item) => [item.result.advance, item.result.recoupRate, item.result.recouped, item.result.advanceLeft]), [
+    [500, 50, 200, 300],
+    [300, 50, 200, 100],
+    [500, 100, 400, 100],
+    [100, 50, 100, 0],
+  ]);
+  assert.deepEqual(byId.advance, { partners: 2, brought: 1000, recouped: 900, recoupedPartners: 4, left: 100 });
+  // A row that is skipped draws nothing, and a row with no name or ID stands alone.
+  const mixed = batch(plain, [
+    { partner: "A", gross: NaN, terms: { advance: "500", recoup: "" } },
+    { partner: "A", gross: 4000, terms: { advance: "500", recoup: "" } },
+    { partner: "", gross: 4000, terms: { advance: "500", recoup: "" } },
+    { partner: "", gross: 4000, terms: { advance: "500", recoup: "" } },
+  ]);
+  assert.deepEqual(mixed.rows.map((item) => [item.result.advance, item.result.recouped]), [[500, 400], [500, 400], [500, 400]]);
+  // One row per partner, and rows added up, are worked out as they were.
+  const single = batch(plain, rows.slice(0, 2));
+  assert.deepEqual(single.advance, { partners: 2, brought: 800, recouped: 700, recoupedPartners: 2, left: 100 });
+  const added = batch(plain, rows, { combine: true });
+  assert.deepEqual(added.rows.map((item) => [item.result.advance, item.result.recouped, item.result.advanceLeft]), [[500, 500, 0], [300, 300, 0]]);
+  // The next period estimate brings in what the partner has left after its last row, once.
+  const two = [
+    { partner: "A", gross: 2000, terms: { advance: "1000", recoup: "" } },
+    { partner: "A", gross: 2000, terms: { advance: "1000", recoup: "" } },
+  ];
+  const current = batch(plain, two);
+  assert.deepEqual(current.rows.map((item) => [item.result.recouped, item.result.advanceLeft]), [[200, 800], [200, 600]]);
+  const next = forecast(plain, two, {}, current, { growth: 0 });
+  assert.deepEqual(next.rows.map((item) => [item.next.advance, item.next.recouped, item.next.advanceLeft]), [[600, 200, 400], [400, 200, 200]]);
 });

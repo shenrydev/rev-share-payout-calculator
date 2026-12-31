@@ -101,11 +101,12 @@
     return node;
   }
 
-  // Small amounts show cents. Large ones are rounded to the dollar.
+  // A whole amount is written without cents. Any other amount shows its
+  // cents, whatever its size, so amounts that add up still add up on screen.
   // An amount that rounds to zero cents is written as zero, never as "-$0".
   function money(value) {
     value = RevShare.tidyZero(value, 2);
-    return Math.abs(value) < 1000 && Math.round(value * 100) % 100 !== 0 ? cents.format(value) : whole.format(value);
+    return Math.round(value * 100) % 100 !== 0 ? cents.format(value) : whole.format(value);
   }
 
   function signedMoney(value) {
@@ -1015,6 +1016,9 @@
     var notes = [plural(report.applied, "line") + " of " + count.format(report.lines) + (report.applied === 1 ? " was" : " were") + " applied to " + plural(report.partners, "payout") + ", a net " + signedMoney(report.net) + "."];
     if (report.unmatched > 0) {
       notes.push(plural(report.unmatched, "line") + ", " + signedMoney(report.unmatchedTotal) + " in all, " + (report.unmatched === 1 ? "names" : "name") + " a partner that is not in the partner file.");
+    }
+    if (report.ambiguous > 0) {
+      notes.push(plural(report.ambiguous, "line") + ", " + signedMoney(report.ambiguousTotal) + " in all, " + (report.ambiguous === 1 ? "has" : "have") + " no partner ID and a name that more than one partner ID has. Give " + (report.ambiguous === 1 ? "it" : "each") + " a partner ID.");
     }
     if (report.skipped > 0) notes.push(plural(report.skipped, "line") + (report.skipped === 1 ? " names" : " name") + " a partner that was skipped in the partner file.");
     if (report.bad > 0) notes.push(plural(report.bad, "line") + " could not be read.");
@@ -1944,7 +1948,7 @@
     var lineTitles = ["Partner", "Period", "Gross revenue", "Payout", "Balance brought in", "Paid now", "Balance carried forward", "Running total payout", "Running total paid", "Status"];
     if (ownId) lineTitles.splice(1, 0, "Partner ID");
     if (run.cumulative) lineTitles.push("Net revenue, year to date, before and after", "Share worked out");
-    if (showAdvance) lineTitles.push("Advance recouped this period", "Unrecouped advance balance");
+    if (showAdvance) lineTitles.push("Recoupment %", "Advance recouped this period", "Unrecouped advance balance");
     head("run-head", lineTitles);
     fill(
       "run-rows",
@@ -1964,7 +1968,7 @@
         ];
         if (ownId) cells.splice(1, 0, line.id || "");
         if (run.cumulative) cells.push(line.tiered ? money(result.position) + " to " + money(result.position + result.net) : "Flat rate", shareWork(result, money));
-        if (showAdvance) cells.push(money(result.recouped), money(result.advanceLeft));
+        if (showAdvance) cells.push(result.advance > 0 ? percent(result.recoupRate) : "", money(result.recouped), money(result.advanceLeft));
         return cells;
       }),
     );
@@ -1995,13 +1999,13 @@
     // Newer columns go last, and only when the run has what they hold, so a
     // run with none of it is written as it always was.
     if (run.cumulative) rows[0].push("Tier basis", "Net revenue before this period, year to date", "Net revenue after this period, year to date", "Share worked out");
-    if (view.showAdvance) rows[0].push("Advance brought in", "Advance recouped this period", "Unrecouped advance balance");
+    if (view.showAdvance) rows[0].push("Advance brought in", "Recoupment %", "Advance recouped this period", "Unrecouped advance balance");
     if (view.ownId) rows[0].push("Partner ID", "Earlier names");
     run.lines.forEach(function (line) {
       var result = line.result;
       var extra = [];
       if (run.cumulative) extra.push("Year to date, cumulative across the run", line.tiered ? cents2(result.position) : "", line.tiered ? cents2(result.position + result.net) : "", shareWork(result, exact));
-      if (view.showAdvance) extra.push(cents2(result.advance), cents2(result.recouped), cents2(result.advanceLeft));
+      if (view.showAdvance) extra.push(cents2(result.advance), result.advance > 0 ? percentCell(result.recoupRate) : "", cents2(result.recouped), cents2(result.advanceLeft));
       if (view.ownId) extra.push(line.id || "", line.id === undefined ? "" : names.get(line.id));
       rows.push([
         line.partner,

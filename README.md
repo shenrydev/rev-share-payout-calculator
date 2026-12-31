@@ -110,7 +110,7 @@ The payout is worked out in these steps, in this order.
 
 A partner file can add refunds, an adjustment, and a negative balance to these steps. [Refunds, clawbacks, and negative balances](#refunds-clawbacks-and-negative-balances) says where each one goes. A hold and withholding come after step 6. See [Payment holds](#payment-holds) and [Withholding](#withholding).
 
-No amount is rounded between steps. Every step works on the full number, and an amount is rounded once, when the page shows it or writes it to a file.
+No amount is rounded between steps. Every step works on the full number, and an amount is rounded once, when the page shows it or writes it to a file. On the page an amount is rounded to the cent: a whole amount is written without cents and any other amount with them, at any size, so amounts that add up in the math add up on screen. The Markdown summary uses the same format. The downloads are to the cent.
 
 **You keep** is net revenue minus the payout. It can be negative when a guarantee is larger than the net revenue the partner brought in. The page says so when that happens.
 
@@ -326,7 +326,7 @@ Names change. An ID does not. Under **Columns**, **Partner ID column** is option
 - **A row with a blank ID is matched by name**, as it is with no ID column. A row with an ID and a row without one are never the same partner inside one file, even when the names agree.
 - **Two IDs with one name are two partners.** Both are shown under that name, each with its own ID.
 - Each of the four files has its own ID picker: the partner file, the adjustments file, last period's file, and the periods file. Each can be set to **Not in the file**.
-- **The adjustments file.** A line with an ID goes to the partner with that ID. A line whose ID is not in the partner file is not applied and is listed with the reason "no partner in the partner file has this ID". It is never matched by its name as a second try. A line with no ID is matched by name, against every name the partner has in the partner file.
+- **The adjustments file.** A line with an ID goes to the partner with that ID. A line whose ID is not in the partner file is not applied and is listed with the reason "no partner in the partner file has this ID". It is never matched by its name as a second try. A line with no ID is matched by name, against every name the partner has in the partner file. When that name is on two or more different partner IDs, the line is not applied and is listed with the reason "the name matches more than one partner ID, so give the line a partner ID".
 - **Last period's file.** A partner with an ID in both files is matched by the ID, so a renamed partner is **In both** under its latest name, with last period's name as an earlier name. A partner with an ID in only one of the files is matched by name, so a file from before you had IDs still lines up. Two different IDs never match.
 - **The several periods run.** A partner's held balance, negative balance, advance, tier position, and running totals follow its ID from period to period.
 - The column is picked for you only when its header is `Partner ID`, `Publisher ID`, `Affiliate ID`, or `Creator ID`, with a space, an underscore, a hyphen, or nothing between the two words. A header that is only `ID` is not picked, since it may number the rows. Pick it yourself for any other header.
@@ -357,11 +357,13 @@ How it is worked out:
 - A held balance brought in is not earnings, so none of it is recouped.
 - A blank advance means none. A negative advance, an advance that is not a number, and a recoupment rate over 100% are skipped and listed, like any other term. A recoupment rate between 0 and 1 with no percent sign is skipped and asked about, like every rate.
 - When rows are added up, a partner's advance applies once. Put it on one row, or put the same amount on each. Rows that give different advances or different recoupment rates skip the partner.
+- When each row is its own payout, rows of the same partner share one advance. The same partner means the same ID when a partner ID column is picked, and else the same name. The first of those rows that is paid brings in the advance in its cell. Each later row brings in what the rows before it left, in the order of the file, whatever its own advance cell says. So two payouts of $400 against a $500 advance recoup $400 and then $100, never $800, and the totals count the $500 once. A blank recoupment cell on a later row uses the percent the partner last stated. A row with neither a name nor an ID stands on its own.
 - The status of a payout that had an advance recouped says so: "Pay, less advance recoupment", or "Nothing to pay, recouped against the advance" when the recoupment took all of it.
 - The totals get two boxes, **Advance recouped this period** and **Unrecouped advance balance**, and the partner table gets a column for each. They are shown only when an advance column is picked or a partner has an advance.
 - The statement gets an **Advance recouped this period** line under the payout and an **Unrecouped advance balance** line at the end, and the advance and the recoupment rate are listed under **Terms used**.
 - The payouts download gets four columns: Advance brought in, Recoupment %, Advance recouped this period, and Unrecouped advance balance. See [The download](#the-download).
 - **In a several periods run** what is left of an advance flows into the partner's next period, like a balance. The advance in the file is used only in the first period a partner is paid in. After that the carried amount takes its place, so an advance is never started again.
+- The recoupment percent flows with it. A period with a blank recoupment cell uses the percent the partner last stated in an earlier period, not 100. A later period that states a percent replaces it from there on. A partner that never states one is recouped at 100%. The line table of the run and `period-run.csv` have a **Recoupment %** column with the percent each period used.
 - The [next period estimate](#estimate-the-next-period) brings in what is left after this period, not the advance in the file again.
 - The header is picked for you when it is `Advance`, `Advance balance`, `Unrecouped advance`, `Unrecouped advance balance`, or `Outstanding advance`, and the recoupment column when its header starts with `Recoup`. **Unrecouped advance balance** in last period's download is picked as this period's advance. **Advance brought in** and **Advance recouped this period** are never picked, so an advance is not counted twice. An advance column is never picked as the held balance.
 
@@ -374,6 +376,8 @@ Example from the second sample periods file, with the deal the page opens with: 
 | 2026-03 | $2,565.00 | $1,282.50 | $1,282.50 | $1,722.50 |
 
 Over the three periods $3,277.50 of the $5,000 is recouped and $1,722.50 is still unrecouped.
+
+The page writes a whole amount without cents and every other amount with them, so this table reads `$1,710`, `$855` and `$4,145` on its first line and `$2,565`, `$1,282.50`, `$1,282.50` and `$1,722.50` on its last. What was recouped plus what was paid is the payout on every line.
 
 #### Adjustments from a second file
 
@@ -392,7 +396,8 @@ The page guesses the columns from the headers and you can change each one.
 - A partner can have several lines. They are added up, and an amount in the adjustment column is added to them too.
 - The amount is in the currency of the partner's first row in the partner file. It is converted at the rate you typed for that currency.
 - When each row is its own payout, the amount goes to the first row with that partner name, once.
-- A line is not applied, and changes no payout, when it names no partner in the partner file, has an ID that is not in the partner file, has no partner name, has an amount that is not a number, or names a partner that was skipped. Each of these is listed with its line number and the reason. The line for a partner that is not in the file also shows the amount, so you can see what is left to collect or pay.
+- A line with no ID whose name is on rows with two or more different partner IDs is not applied, because the name does not say which partner is meant. It is listed with the reason "the name matches more than one partner ID, so give the line a partner ID", and the note adds up those amounts. Give the line a partner ID and it goes to that partner.
+- A line is not applied, and changes no payout, when it names no partner in the partner file, has an ID that is not in the partner file, has a name that more than one partner ID has and no ID of its own, has no partner name, has an amount that is not a number, or names a partner that was skipped. Each of these is listed with its line number and the reason. The line for a partner that is not in the file also shows the amount, so you can see what is left to collect or pay.
 - The page shows how many lines were applied, what they added, what they took off, and how many were not applied.
 - The statement's **Adjustment** line spells out up to 10 lines from the adjustments file, each with its amount and reason. The statements download carries the same text.
 - In the payouts download the amounts are part of **Adjustment applied**. No column is added.
@@ -503,7 +508,7 @@ The page guesses the columns from the headers and you can change each one. When 
 - What is left of an [advance](#advances) flows the same way a balance does.
 - A row with no period, or with neither a partner name nor a partner ID, cannot be placed. It is listed with its row number and the reason, and so is a partner that is skipped in one period.
 - The page shows the totals of the run, one row per period with running totals, and one line per partner per period: gross revenue, payout, balance brought in, paid now, balance carried forward, the partner's running total payout and running total paid, and the status. The page shows the first 100 lines.
-- **Download the periods as CSV** saves `period-run.csv` with every line and these columns: Partner, Period, Gross revenue, Payout, Balance brought in, Paid now, Balance to carry forward, Running total payout, Running total paid, Status, Rows added up. More columns follow only when they are in use. With year-to-date tiers on: Tier basis, Net revenue before this period, year to date, Net revenue after this period, year to date, and Share worked out. With an advance in the run: Advance brought in, Advance recouped this period, and Unrecouped advance balance. With a partner ID column picked: Partner ID and Earlier names. A run with none of these has the eleven columns it always had.
+- **Download the periods as CSV** saves `period-run.csv` with every line and these columns: Partner, Period, Gross revenue, Payout, Balance brought in, Paid now, Balance to carry forward, Running total payout, Running total paid, Status, Rows added up. More columns follow only when they are in use. With year-to-date tiers on: Tier basis, Net revenue before this period, year to date, Net revenue after this period, year to date, and Share worked out. With an advance in the run: Advance brought in, Recoupment %, Advance recouped this period, and Unrecouped advance balance. With a partner ID column picked: Partner ID and Earlier names. A run with none of these has the eleven columns it always had.
 - Paid is before withholding.
 - The periods file is separate from the partner file. Loading it changes nothing about the payouts above.
 
@@ -567,10 +572,9 @@ What you get:
 | Payout change | The amount, and the percent of last period's amount |
 
 - Partners are matched by name, ignoring letter case and spaces at either end. Rows of the same partner are added up on each side first. With a [partner ID column](#a-partner-id-column) picked in both files, a partner is matched by its ID, and a renamed partner is in both periods.
-- Rows with neither a partner name nor an ID cannot be matched.
+- Rows with neither a partner name nor an ID cannot be matched. They are left out and counted in the note.
 - A new partner's change is its whole amount. A dropped partner's change is minus last period's amount.
 - A percent is given only when last period's amount is above zero. From zero, or from a negative payout, there is no percent.
-- They are left out and counted in the note.
 - Rows skipped this period are not in the comparison, so a skipped partner can show as dropped out.
 - The page shows the first 100 partners and a total. **Download comparison as CSV** saves `period-comparison.csv` with every partner, a Total row, and these columns: Partner, Status, Gross revenue last period, Gross revenue this period, Gross revenue change, Gross revenue change %, Payout last period, Payout this period, Payout change, Payout change %. When a partner in the comparison has an ID, Partner ID and Earlier names follow as the last two columns.
 - A payouts file holds amounts in the reporting currency. Nothing in it is converted again.
@@ -610,7 +614,7 @@ Each row of the partner table has a **Statement** button. It opens a plain state
 - **Back to all partners**, or the Escape key, returns to the table at the row you came from.
 - With a partner ID column picked, the statement names the partner's ID, and its earlier names when it has any, under its name.
 - The statement has no logo, no addresses, and no payment details. It says it is an estimate worked out from the terms entered, not an invoice.
-- Amounts are shown the way the rest of the page shows them: to the cent under $1,000, to the dollar above.
+- Amounts are shown the way the rest of the page shows them: a whole amount without cents, such as `$1,710`, and any other amount to the cent, such as `$1,282.50`, whatever its size.
 - A partner paid from another currency, or with a clawback, has those steps on the statement too.
 - **Download statements as CSV** saves `partner-statements.csv` with the statements of every partner in the table: one line of the file per line of the statement, with the columns Partner, Section, Line, Detail, and Amount. Amounts there are to the cent. A partner with an ID gets a `Partner` section with its ID and its earlier names. The file's columns are the same five.
 
@@ -744,8 +748,6 @@ A calculator answers "what if". Running payouts every month takes clean revenue 
 
 - **Guidebook:** a step-by-step guide to partner deal design and payout operations is in progress.
 - **Build it with me:** [start a conversation](https://seankhenry.com/?intent=project#contact).
-
-More tools in this series: [Speed-to-Lead Calculator](https://github.com/shenrydev/speed-to-lead-calculator) and [CRM Dedupe Auditor](https://github.com/shenrydev/crm-dedupe-auditor).
 
 ## More free GTM tools
 

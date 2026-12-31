@@ -267,3 +267,46 @@ test("the sample adjustments file reads back the same after a round trip through
     file.rows.map((row) => parseAmount(row[1])),
   );
 });
+
+test("a line with no ID whose name is on two partner IDs is not applied, and says why", () => {
+  const rows = [
+    { id: "P-1", partner: "Acme", gross: 5000 },
+    { id: "P-2", partner: "Acme", gross: 7000 },
+    { id: "P-3", partner: "Birch", gross: 1000 },
+    { id: "P-3", partner: "Birch", gross: 1000 },
+  ];
+  const entries = [
+    { partner: "acme", amount: -40, note: "which one" },
+    { partner: "Acme", id: "P-2", amount: -25, note: "by ID" },
+    // One ID on two rows is one partner, so its name is enough.
+    { partner: "Birch", amount: 10, note: "" },
+  ];
+  const base = batch(pageDeal, rows);
+  const { ledger, result, report } = run(rows, entries);
+  assert.deepEqual(ledger.lines.map((line) => [line.target, line.reason]), [
+    [-1, "the name matches more than one partner ID, so give the line a partner ID"],
+    [1, ""],
+    [2, ""],
+  ]);
+  assert.deepEqual(result.rows.map((row) => row.result.adjust), [0, -25, 10, 0]);
+  assert.equal(result.rows[0].result.payout, base.rows[0].result.payout);
+  assert.equal(report.applied, 2);
+  assert.equal(report.ambiguous, 1);
+  assert.equal(report.ambiguousTotal, -40);
+  assert.deepEqual([report.unmatched, report.bad, report.skipped], [0, 0, 0]);
+  assert.deepEqual(report.problems, [{ index: 0, partner: "acme", amount: -40, reason: "the name matches more than one partner ID, so give the line a partner ID" }]);
+  // The same when rows are added up: the two IDs are two partners.
+  const added = run(rows, entries, { combine: true });
+  assert.deepEqual(added.result.rows.map((row) => row.result.adjust), [0, -25, 10]);
+  assert.equal(added.report.ambiguous, 1);
+  // A name on one partner only still finds it, as before.
+  const plainRows = [{ partner: "Acme", gross: 5000 }, { partner: "Acme", gross: 7000 }];
+  assert.deepEqual(applyLedger(plainRows, [{ partner: "Acme", amount: 5 }]).lines.map((line) => [line.target, line.reason]), [[0, ""]]);
+  // The page says so in the note, and the Markdown counts the line as not applied.
+  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "app.js"), "utf8");
+  assert.match(app, /if \(report\.ambiguous > 0\) \{\n\s+notes\.push\(plural\(report\.ambiguous, "line"\) \+ ", " \+ signedMoney\(report\.ambiguousTotal\) \+ " in all, "/);
+  assert.match(app, /no partner ID and a name that more than one partner ID has\. Give /);
+  const format = { money: (value) => (value < 0 ? "-$" : "$") + Math.abs(value).toFixed(2), percent: (value) => value + "%", count: (number) => String(number), terms: () => "30% share", status: () => "Pay" };
+  const text = batchMarkdown({ deal: pageDeal, batch: result, fileName: "partners.csv", ledger: report }, format);
+  assert.match(text, /2 lines applied to 2 payouts, \$10\.00 added and -\$25\.00 taken off, 1 line not applied/);
+});
