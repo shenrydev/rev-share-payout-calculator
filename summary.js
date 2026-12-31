@@ -43,7 +43,7 @@
       // link or a mention. Renderers join the text around a backslash or an
       // entity again before they look for one, so neither stops it. An empty
       // HTML comment does: it shows nothing and splits the text in two.
-      .replace(/@(?=[A-Za-z0-9])/g, "@<!-- -->");
+      .replace(/@(?=[\p{L}\p{N}])/gu, "@<!-- -->");
   }
 
   function item(label, value) {
