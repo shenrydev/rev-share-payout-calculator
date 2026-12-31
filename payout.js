@@ -9,13 +9,17 @@
 //      from refunds always comes off in full.
 //   4. Add the adjustment, if there is one. A negative one is a clawback.
 //   5. Lower the result to the cap, if there is one.
-//   6. Add any balance from earlier periods, held or negative. Pay the total
+//   6. Take what an advance recoups off the payout, if the partner has an
+//      advance that is not recouped yet. The payout itself does not change:
+//      it is what the partner earned. Recoupment decides how much of it is
+//      paid now.
+//   7. Add any balance from earlier periods, held or negative. Pay the total
 //      if it reaches the payout threshold. Hold it if it is under the
 //      threshold. Pay nothing and carry it as a negative balance if it is
 //      below zero.
-//   7. A partner marked on hold in the file is not paid. What would have been
+//   8. A partner marked on hold in the file is not paid. What would have been
 //      paid is carried forward.
-//   8. Withholding, if there is a rate, is a percent of what is paid now. It
+//   9. Withholding, if there is a rate, is a percent of what is paid now. It
 //      is held back from the payment. This is arithmetic only.
 //
 // An estimate of the next period is these same steps run once more, on
@@ -150,6 +154,45 @@
     return { share: total, bands: bands };
   }
 
+  // The share of one period's net revenue when tiers are cumulative across
+  // the periods of a run. position is the net revenue the partner had in the
+  // periods before this one.
+  //   Marginal tiers: this period's revenue fills the tiers from the
+  //   position on. The share is what the tiers give on the total so far,
+  //   less what they gave on the position.
+  //   Whole tiers: all of this period's revenue is paid at the rate of the
+  //   tier the total so far reaches. Earlier periods are not paid again at
+  //   the new rate.
+  // A flat rate has no tiers, and a position of zero is one period on its
+  // own, so both are shareOf.
+  // Returns { share, bands }, as shareOf does. Each band's revenue is the
+  // part of this period's revenue that fell in that tier.
+  function shareAt(deal, net, position) {
+    if (deal.model === "flat" || !isNumber(position) || position === 0) return shareOf(deal, net);
+    var end = position + net;
+    var after = shareOf(deal, end).bands;
+    if (deal.tierMode === "whole") {
+      var reached = 0;
+      after.forEach(function (band, index) {
+        if (end > 0 && end > band.from && (band.upTo === null || end <= band.upTo)) reached = index;
+      });
+      var whole = after.map(function (band, index) {
+        var revenue = index === reached ? net : 0;
+        return { from: band.from, upTo: band.upTo, rate: band.rate, revenue: revenue, share: (revenue * band.rate) / 100 };
+      });
+      return { share: whole[reached].share, bands: whole };
+    }
+    var before = shareOf(deal, position).bands;
+    var total = 0;
+    var bands = after.map(function (band, index) {
+      var revenue = band.revenue - before[index].revenue;
+      var share = (revenue * band.rate) / 100;
+      total += share;
+      return { from: band.from, upTo: band.upTo, rate: band.rate, revenue: revenue, share: share };
+    });
+    return { share: total, bands: bands };
+  }
+
   // Decides what is paid now and what is carried forward.
   // payout: this period's payout, after the guarantee, any clawback, and the
   //         cap. It is below zero when clawbacks are larger than the earnings.
@@ -191,6 +234,12 @@
   //           the cap. A negative one is a clawback.
   //   hold: true when the partner's payment is on hold. Nothing is paid, and
   //         what would have been paid is carried forward as a held balance.
+  //   advance: what is left to recoup of an advance paid to the partner
+  //            earlier. Zero or left out for none.
+  //   recoup: the percent of this period's payout that goes to recouping the
+  //           advance. Left out, it is 100.
+  //   position: only a run with cumulative tiers sets it. The net revenue the
+  //             partner had in the periods before this one. See shareAt.
   // The order, and how a clawback meets each rule:
   //   The share is worked out on net revenue after refunds.
   //   The guarantee looks at the share on revenue before refunds. What
@@ -198,6 +247,12 @@
   //   guarantee, and so does a negative adjustment. A guarantee never
   //   swallows a clawback.
   //   The cap comes last and only ever lowers a payout.
+  //   An advance is recouped from this period's payout, after the cap and
+  //   before any balance: the recoupment percent of the payout, and never
+  //   more than is left of the advance. Nothing is recouped from a payout
+  //   that is not above zero. The payout, what you keep, and the effective
+  //   rate do not change. What is settled is the payout less what was
+  //   recouped. The guarantee does not shield a payout from recoupment.
   //   A hold and withholding come after everything else. A hold stops a
   //   payment that would have been made. Withholding is deal.withholding
   //   percent of what is paid now. A balance that is held is carried whole
@@ -229,14 +284,21 @@
   //   withholdingRate: the withholding percent used. 0 for none.
   //   withheld: what withholding holds back from payable. Zero or more.
   //   paid: payable minus withheld, what reaches the partner now
+  //   advance: the unrecouped advance that came in. 0 for none.
+  //   recoupRate: the recoupment percent used
+  //   recouped: what this period's payout recouped. Zero or more.
+  //   advanceLeft: advance minus recouped, the unrecouped balance going out
+  //   position: the cumulative net revenue before this period, or null when
+  //             tiers are not cumulative
   function calculate(deal, gross, balance, extra) {
     var refunds = extra && isNumber(extra.refunds) ? Math.min(0, extra.refunds) : Math.min(0, gross);
     var adjust = extra && isNumber(extra.adjust) ? extra.adjust : 0;
     var sales = gross - refunds;
     var deducted = (gross * deal.deductions) / 100;
     var net = gross - deducted;
-    var shared = shareOf(deal, net);
-    var shareBefore = refunds === 0 ? shared.share : shareOf(deal, sales - (sales * deal.deductions) / 100).share;
+    var position = extra && isNumber(extra.position) ? extra.position : null;
+    var shared = shareAt(deal, net, position);
+    var shareBefore = refunds === 0 ? shared.share : shareAt(deal, sales - (sales * deal.deductions) / 100, position).share;
     var clawback = refunds === 0 ? 0 : shared.share - shareBefore;
     var earned = shareBefore;
     var adjustment = "";
@@ -252,10 +314,13 @@
       payout = deal.cap;
       adjustment = "cap";
     }
+    var advance = extra && isNumber(extra.advance) && extra.advance > 0 ? extra.advance : 0;
+    var recoupRate = extra && isNumber(extra.recoup) ? extra.recoup : 100;
+    var recouped = advance > 0 && payout > 0 ? Math.min(advance, (payout * recoupRate) / 100) : 0;
     var before = isNumber(balance) ? balance : 0;
-    var settled = settle(payout, deal.threshold, before);
+    var settled = settle(payout - recouped, deal.threshold, before);
     var onHold = Boolean(extra && extra.hold) && settled.payable > 0;
-    if (onHold) settled = { payable: 0, held: Math.max(0, Math.min(payout, settled.total)), carry: settled.total };
+    if (onHold) settled = { payable: 0, held: Math.max(0, Math.min(payout - recouped, settled.total)), carry: settled.total };
     var withholdingRate = isNumber(deal.withholding) ? deal.withholding : 0;
     var withheld = (settled.payable * withholdingRate) / 100;
     return {
@@ -283,6 +348,11 @@
       withholdingRate: withholdingRate,
       withheld: withheld,
       paid: settled.payable - withheld,
+      advance: advance,
+      recoupRate: recoupRate,
+      recouped: recouped,
+      advanceLeft: advance - recouped,
+      position: position,
     };
   }
 
@@ -474,6 +544,11 @@
 
   // The balance may be below zero: a negative balance carried from a clawback.
   var ROW_BALANCE = { name: "balance", label: "held balance", plural: "held balances", percent: false, signed: true };
+  // An advance is what is left to recoup of money paid to the partner ahead
+  // of its earnings. The recoupment rate is the percent of each payout that
+  // goes to recouping it. Neither is part of the deal.
+  var ROW_ADVANCE = { name: "advance", label: "advance", plural: "advances", percent: false };
+  var ROW_RECOUP = { name: "recoup", label: "recoupment rate", plural: "recoupment rates", percent: true };
   var MAX_TIERS_TEXT = 400;
 
   // A hold mark says a partner's payment is on hold this period.
@@ -582,10 +657,13 @@
   // own tiers is paid those tiers, not the page's rate or tiers. A row with
   // both is refused. balance is the partner's balance from earlier periods,
   // held or negative. Blank means none. hold is yes or no, and blank means
-  // no. See readHold.
-  // Returns { deal, balance, balanceFromFile, hold, fromFile, errors }. fromFile
-  // names the terms that came from the file. balanceFromFile says whether the
-  // balance did. deal is null when errors is not empty.
+  // no. See readHold. advance is the partner's unrecouped advance, zero or
+  // more, and recoup the percent of each payout that recoups it. A blank
+  // advance means none and a blank recoup means 100.
+  // Returns { deal, balance, balanceFromFile, hold, fromFile, errors, advance,
+  // advanceFromFile, recoup, recoupFromFile }. fromFile names the terms that
+  // came from the file. balanceFromFile says whether the balance did. deal is
+  // null when errors is not empty.
   function rowDeal(page, terms) {
     var fromFile = [];
     var errors = [];
@@ -593,7 +671,23 @@
     var balance = 0;
     var balanceFromFile = false;
     var hold = false;
+    var advance = 0;
+    var advanceFromFile = false;
+    var recoup = 100;
+    var recoupFromFile = false;
     if (terms) {
+      var lent = readTerm(terms.advance, ROW_ADVANCE);
+      if (lent.error) errors.push(lent.error);
+      else if (!lent.blank) {
+        advance = lent.value;
+        advanceFromFile = true;
+      }
+      var pace = readTerm(terms.recoup, ROW_RECOUP);
+      if (pace.error) errors.push(pace.error);
+      else if (!pace.blank) {
+        recoup = pace.value;
+        recoupFromFile = true;
+      }
       var mark = readHold(terms.hold);
       if (mark.error) errors.push(mark.error);
       else if (mark.value) hold = true;
@@ -632,7 +726,18 @@
     if (errors.length === 0 && deal.cap !== null && deal.cap < deal.guarantee) {
       errors.push("the cap is lower than the minimum guarantee");
     }
-    return { deal: errors.length ? null : deal, balance: balance, balanceFromFile: balanceFromFile, hold: hold, fromFile: fromFile, errors: errors };
+    return {
+      deal: errors.length ? null : deal,
+      balance: balance,
+      balanceFromFile: balanceFromFile,
+      hold: hold,
+      fromFile: fromFile,
+      errors: errors,
+      advance: advance,
+      advanceFromFile: advanceFromFile,
+      recoup: recoup,
+      recoupFromFile: recoupFromFile,
+    };
   }
 
   // Revenue below zero is a refund, so it is usable.
@@ -678,6 +783,7 @@
   // They are kept.
   function convertRow(row, options) {
     var out = { partner: row.partner, gross: row.gross, adjust: row.adjust === undefined ? 0 : row.adjust, terms: row.terms, faults: (row.faults || []).slice(), money: null };
+    if (row.id !== undefined) out.id = row.id;
     var read = readCurrency(row.currency);
     if (read.error) out.faults.push(read.error);
     if (!read.code || read.code === reportingCode(options)) return out;
@@ -719,9 +825,65 @@
     return partner === null || partner === undefined ? "" : String(partner).trim().toLowerCase();
   }
 
+  // A partner ID cell as one line of text. Blank means the row has none.
+  // IDs match exactly, letter case included, once spaces at either end are
+  // taken off: two IDs that differ only in case can be two partners.
+  function partnerId(id) {
+    var text = id === null || id === undefined ? "" : String(id);
+    return text.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, " ").trim();
+  }
+
+  // What two rows must share to be the same partner. A row with a partner ID
+  // is matched by the ID and by nothing else, so a partner that was renamed
+  // stays one partner. A row with no ID is matched by its name, as before.
+  // The two kinds never match each other. "" means the row has neither.
+  function matchKey(item) {
+    var id = partnerId(item && item.id);
+    if (id !== "") return "i:" + id;
+    var name = partnerKey(item && item.partner);
+    return name === "" ? "" : "n:" + name;
+  }
+
+  // The most earlier names of one partner that are kept.
+  var MAX_NAMES = 20;
+
+  // The names one partner ID has carried, in the order they were seen.
+  // add takes each name in turn. latest is the last name seen, null when
+  // every name was blank. earlier lists the other names, first seen first,
+  // MAX_NAMES at most. Names that differ only in letter case or outer
+  // spaces are one name.
+  function nameTrail() {
+    var order = [];
+    var seen = new Map();
+    var last = null;
+    return {
+      add: function (name) {
+        var text = partnerName(name);
+        var key = partnerKey(name);
+        if (key === "") return;
+        if (!seen.has(key)) order.push(key);
+        seen.set(key, text);
+        last = key;
+      },
+      latest: function () {
+        return last === null ? null : seen.get(last);
+      },
+      earlier: function () {
+        return order
+          .filter(function (key) {
+            return key !== last;
+          })
+          .slice(0, MAX_NAMES)
+          .map(function (key) {
+            return seen.get(key);
+          });
+      },
+    };
+  }
+
   // Everything a row can say about a partner's terms, in the order the
   // reasons are listed when rows disagree.
-  var GROUP_TERMS = [ROW_TERMS[0], { name: "tiers", plural: "tiers" }].concat(ROW_TERMS.slice(1), [ROW_BALANCE, ROW_HOLD]);
+  var GROUP_TERMS = [ROW_TERMS[0], { name: "tiers", plural: "tiers" }].concat(ROW_TERMS.slice(1), [ROW_BALANCE, ROW_HOLD, ROW_ADVANCE, ROW_RECOUP]);
 
   // Reads one cell for groupRows, whatever kind of term it is.
   function readGroupTerm(cell, term) {
@@ -733,7 +895,8 @@
   // Adds up the rows of each partner, for files with one row per product or
   // per invoice. Rows belong to the same partner when their names match,
   // ignoring letter case and spaces at either end. A row with no name is
-  // never joined to another row.
+  // never joined to another row. A row with a partner ID is joined by the
+  // ID and not by the name. See matchKey.
   // Revenue is summed, refunds included, and so are adjustments. Rows may be
   // in different currencies once convertRow has turned them into one.
   // Each term may be blank on some rows and set on others,
@@ -750,10 +913,10 @@
     var groups = [];
     var byKey = new Map();
     rows.forEach(function (row, index) {
-      var key = partnerKey(row.partner);
+      var key = matchKey(row);
       var group = key === "" ? undefined : byKey.get(key);
       if (!group) {
-        group = { partner: row.partner, gross: 0, refunds: 0, adjust: 0, currencies: [], terms: {}, index: index, count: 0, reasons: [], bad: 0, read: {}, errors: [], differ: {} };
+        group = { partner: row.partner, id: row.id, gross: 0, refunds: 0, adjust: 0, currencies: [], terms: {}, index: index, count: 0, reasons: [], bad: 0, read: {}, errors: [], differ: {} };
         groups.push(group);
         if (key !== "") byKey.set(key, group);
       }
@@ -799,7 +962,7 @@
       GROUP_TERMS.forEach(function (term) {
         if (group.differ[term.name]) reasons.push("its rows have different " + term.plural);
       });
-      return {
+      var out = {
         partner: group.partner,
         gross: group.gross,
         refunds: group.refunds,
@@ -810,6 +973,8 @@
         count: group.count,
         reasons: reasons,
       };
+      if (partnerId(group.id) !== "") out.id = group.id;
+      return out;
     });
   }
 
@@ -834,17 +999,33 @@
   // options.changes: a list of what-if changes, each applied in turn to the
   // terms a partner ended up with. See changeDeal. A partner whose terms
   // cannot take a change is skipped and listed.
+  // options.advances and options.positions: only periodRun sets them. Maps
+  // from a partner's key, as matchKey writes it, to the unrecouped advance
+  // it brings in and to the net revenue it had in earlier periods.
+  // options.carriedAdvances: only forecast sets it, with options.carried. A
+  // Map from a row's index to the unrecouped advance that partner brings in.
+  // A row may carry id, the cell of a partner ID column. Rows with the same
+  // ID are one partner whatever their names say. The latest name is the one
+  // shown, and the earlier ones are listed. See matchKey and nameTrail.
   // A row whose gross is not a usable number, whose currency has no rate, or
   // whose terms are not usable, is skipped, counted, and listed in problems
   // with the reason. When rows are added up, a partner is skipped whole, and
   // so is one whose rows carry different terms.
   // Returns { rows, skipped, skippedRows, problems, totals, payment,
-  // repeated, combined }.
+  // repeated, combined, advance }.
   // rows: [{ partner, result, deal, fromFile, balanceFromFile, hold, index,
   //   count, currencies }]. hold is true when the file marks the partner on
   //   hold. index is the partner's first row, counted from 0. count
   //   is how many rows were added up, 1 when rows are not added up.
   //   currencies is what the partner had in each currency. See addMoney.
+  //   A row with a partner ID also has id and names, the earlier names of
+  //   that ID. A row whose file set an advance or a recoupment rate has
+  //   advanceFromFile or recoupFromFile set to true.
+  // advance: { partners, brought, recouped, recoupedPartners, left }.
+  //   partners counts the partners that bring in an unrecouped advance and
+  //   brought adds those up. recouped is what this period's payouts
+  //   recouped, from recoupedPartners partners. left is what is still
+  //   unrecouped after this period.
   // problems: [{ index, partner, reason }], with count as well when rows are
   //   added up. skipped counts problems. skippedRows counts the rows in them.
   // repeated: how many partner names are on more than one row.
@@ -869,6 +1050,18 @@
     var carried = options && options.carried instanceof Map ? options.carried : null;
     var balances = options && options.balances instanceof Map ? options.balances : null;
     var changes = options && Array.isArray(options.changes) ? options.changes : [];
+    var advances = options && options.advances instanceof Map ? options.advances : null;
+    var positions = options && options.positions instanceof Map ? options.positions : null;
+    var carriedAdvances = options && options.carriedAdvances instanceof Map ? options.carriedAdvances : null;
+    var lent = { partners: 0, brought: 0, recouped: 0, recoupedPartners: 0, left: 0 };
+    // The names each partner ID carries, in the order of the file.
+    var trails = new Map();
+    rows.forEach(function (row) {
+      var id = partnerId(row.id);
+      if (id === "") return;
+      if (!trails.has(id)) trails.set(id, nameTrail());
+      trails.get(id).add(row.partner);
+    });
     var totals = {
       gross: 0,
       net: 0,
@@ -903,18 +1096,27 @@
     } else {
       var seen = new Map();
       rows.forEach(function (row) {
-        var key = partnerKey(row.partner);
+        var key = matchKey(row);
         if (key === "") return;
         var times = (seen.get(key) || 0) + 1;
         seen.set(key, times);
         if (times === 2) repeated++;
       });
     }
-    items.forEach(function (row, position) {
-      var index = combine ? row.index : position;
+    items.forEach(function (row, place) {
+      var index = combine ? row.index : place;
       var count = combine ? row.count : 1;
       var reasons = combine ? row.reasons : [];
       var own = null;
+      var key = matchKey(row);
+      var id = partnerId(row.id);
+      var shown = row.partner;
+      var names = [];
+      if (id !== "") {
+        var trail = trails.get(id);
+        if (trail.latest() !== null) shown = trail.latest();
+        names = trail.earlier();
+      }
       if (!combine) {
         if (!usableGross(row.gross)) reasons.push("the revenue is not a usable amount");
         reasons = reasons.concat(row.faults);
@@ -930,12 +1132,21 @@
       if (own && carried) {
         own.balance = carried.has(index) ? carried.get(index) : 0;
         own.hold = false;
+        if (carriedAdvances) {
+          own.advance = carriedAdvances.has(index) ? carriedAdvances.get(index) : 0;
+          own.advanceFromFile = false;
+        }
       }
       // In a run of several periods, a partner seen in an earlier period
-      // brings in what that period carried, not what the file says.
-      if (own && balances && balances.has(partnerKey(row.partner))) {
-        own.balance = balances.get(partnerKey(row.partner));
+      // brings in what that period carried, not what the file says. The
+      // same goes for what is left of its advance.
+      if (own && balances && balances.has(key)) {
+        own.balance = balances.get(key);
         own.balanceFromFile = false;
+      }
+      if (own && advances && advances.has(key)) {
+        own.advance = advances.get(key);
+        own.advanceFromFile = false;
       }
       // A what-if changes the terms each partner ended up with.
       if (own && own.deal) {
@@ -947,7 +1158,7 @@
         });
       }
       if (reasons.length) {
-        var problem = { index: index, partner: row.partner, reason: reasons.join(", ") };
+        var problem = { index: index, partner: shown, reason: reasons.join(", ") };
         if (combine) problem.count = count;
         problems.push(problem);
         skippedRows += count;
@@ -958,9 +1169,11 @@
         currencies = [];
         addMoney(currencies, row);
       }
-      var result = calculate(own.deal, row.gross, own.balance, { refunds: combine ? row.refunds : Math.min(0, row.gross), adjust: row.adjust, hold: own.hold });
-      out.push({
-        partner: row.partner,
+      var extra = { refunds: combine ? row.refunds : Math.min(0, row.gross), adjust: row.adjust, hold: own.hold, advance: own.advance, recoup: own.recoup };
+      if (positions) extra.position = positions.has(key) ? positions.get(key) : 0;
+      var result = calculate(own.deal, row.gross, own.balance, extra);
+      var item = {
+        partner: shown,
         result: result,
         deal: own.deal,
         fromFile: own.fromFile,
@@ -969,7 +1182,23 @@
         index: index,
         count: count,
         currencies: currencies,
-      });
+      };
+      if (id !== "") {
+        item.id = id;
+        item.names = names;
+      }
+      if (own.advanceFromFile) item.advanceFromFile = true;
+      if (own.recoupFromFile) item.recoupFromFile = true;
+      out.push(item);
+      if (result.advance > 0) {
+        lent.partners++;
+        lent.brought += result.advance;
+        lent.left += result.advanceLeft;
+      }
+      if (result.recouped > 0) {
+        lent.recouped += result.recouped;
+        lent.recoupedPartners++;
+      }
       var taken = result.clawback + Math.min(0, result.adjust);
       totals.gross += result.gross;
       totals.net += result.net;
@@ -1011,6 +1240,7 @@
       payment: payment,
       repeated: repeated,
       combined: combine ? { rows: rows.length, partners: items.length } : null,
+      advance: lent,
     };
   }
 
@@ -1040,31 +1270,45 @@
   // clawback. note is optional text.
   // Names match as they do when rows are added up: letter case and spaces at
   // either end are ignored.
+  // An entry may carry id, the cell of a partner ID column. An entry with
+  // an ID goes to the partner with that ID, whatever the names say. An
+  // entry with no ID is matched by name, against every name in the file, so
+  // an earlier name of a renamed partner still finds it. Either way the
+  // amount is added to the first row of that partner.
   // Returns { rows, lines }. lines has one item per entry, in order:
   //   { index, partner, amount, note, target, reason }
   // target is the row the amount was added to, or -1 when it was not added.
   // reason is "" or why not. A reason never repeats what a cell held.
+  var NO_SUCH_NAME = "no partner in the partner file has this name";
+  var NO_SUCH_ID = "no partner in the partner file has this ID";
   function applyLedger(rows, entries) {
     var first = new Map();
+    var byName = new Map();
     rows.forEach(function (row, index) {
-      var key = partnerKey(row.partner);
+      var key = matchKey(row);
       if (key !== "" && !first.has(key)) first.set(key, index);
+      var name = partnerKey(row.partner);
+      if (name !== "" && !byName.has(name)) byName.set(name, index);
     });
     var out = rows.map(function (row) {
       return Object.assign({}, row);
     });
     var lines = (entries || []).map(function (entry, index) {
       var line = { index: index, partner: entry.partner, amount: entry.amount, note: cleanNote(entry.note), target: -1, reason: "" };
+      var id = partnerId(entry.id);
       var key = partnerKey(entry.partner);
-      if (key === "") line.reason = "the line has no partner name";
+      if (id !== "") line.id = id;
+      if (key === "" && id === "") line.reason = "the line has no partner name";
       else if (!isNumber(entry.amount)) line.reason = "the amount is not a number";
       else if (Math.abs(entry.amount) > MAX_MONEY) line.reason = "the amount is too large";
-      else if (!first.has(key)) line.reason = "no partner in the partner file has this name";
+      else if (id !== "" && !first.has("i:" + id)) line.reason = NO_SUCH_ID;
+      else if (id === "" && !byName.has(key)) line.reason = NO_SUCH_NAME;
       if (line.reason !== "") {
         if (!isNumber(line.amount) || Math.abs(line.amount) > MAX_MONEY) line.amount = 0;
         return line;
       }
-      line.target = first.get(key);
+      // The first row of the partner the name or the ID belongs to.
+      line.target = id !== "" ? first.get("i:" + id) : first.get(matchKey(rows[byName.get(key)]));
       var row = out[line.target];
       row.adjust = (row.adjust === undefined ? 0 : row.adjust) + entry.amount;
       return line;
@@ -1100,7 +1344,7 @@
     var report = { lines: ledger.lines.length, applied: 0, partners: 0, added: 0, taken: 0, net: 0, unmatched: 0, unmatchedTotal: 0, skipped: 0, bad: 0, problems: [] };
     ledger.lines.forEach(function (line) {
       if (line.target === -1) {
-        if (line.reason === "no partner in the partner file has this name") {
+        if (line.reason === NO_SUCH_NAME || line.reason === NO_SUCH_ID) {
           report.unmatched++;
           report.unmatchedTotal += line.amount;
         } else report.bad++;
@@ -1136,8 +1380,9 @@
   }
 
   // How much of the total payout goes to the few largest partners.
-  // rows: batch().rows. Payouts of the same partner name are added first,
-  // so a partner on several rows counts once. Only payouts above zero
+  // rows: batch().rows. Payouts of the same partner name, or of the same
+  // partner ID when rows have one, are added first, so a partner on several
+  // rows counts once. Only payouts above zero
   // count: a payout of zero or below is not part of the total here.
   // Returns { partners, total, largest, top, half }.
   // partners counts the partners with a payout above zero and total adds
@@ -1151,7 +1396,7 @@
     var groups = [];
     var byKey = new Map();
     rows.forEach(function (row) {
-      var key = partnerKey(row.partner);
+      var key = matchKey(row);
       var group = key === "" ? undefined : byKey.get(key);
       if (!group) {
         group = { partner: row.partner, payout: 0, index: groups.length };
@@ -1217,6 +1462,10 @@
   //           Carries before and after.
   //   "payout": this period's payout. The share, the guarantee, the
   //           adjustment, and the cap lines add up to it.
+  //   "recoup": only there when the partner brings in an unrecouped advance.
+  //           What this period's payout recouped, as a negative amount.
+  //           Carries advance, what came in, rate, the recoupment percent,
+  //           and after, the payout less what was recouped.
   //   "balance": the balance brought in. Negative for a negative balance.
   //   "payable": what is paid now. Carries total, threshold, isHeld, and
   //           isOwed, which is true when the total is below zero. onHold is
@@ -1225,11 +1474,14 @@
   //           What is held back from the amount paid now, as a negative
   //           amount with its rate, and what is left after it.
   //   "carry": the balance carried forward. Negative for a negative balance.
+  //   "advance": only there with "recoup". The unrecouped advance balance
+  //           after this period. Carries before, what came in.
   // terms: [{ name, value, fromFile }] for the share ("rate", or "tiers" with
   //   tiers and tierMode in place of value), "deductions", "guarantee", "cap"
   //   (value null for none), "threshold", and "balance". Then "withholding",
   //   only when there is a rate or the file set one, and "hold", only when
-  //   the file marks the partner on hold.
+  //   the file marks the partner on hold. Then "advance" and "recoup", only
+  //   when the partner brings in an advance or the file set one.
   function statement(row) {
     var result = row.result;
     var deal = row.deal;
@@ -1281,11 +1533,16 @@
       lines.push({ kind: "cap", amount: result.capped, before: result.payout - result.capped, after: result.payout });
     }
     lines.push({ kind: "payout", amount: result.payout });
+    var recouped = isNumber(result.recouped) ? result.recouped : 0;
+    var lent = isNumber(result.advance) ? result.advance : 0;
+    if (lent > 0) {
+      lines.push({ kind: "recoup", amount: recouped === 0 ? 0 : -recouped, advance: lent, rate: result.recoupRate, after: result.payout - recouped });
+    }
     lines.push({ kind: "balance", amount: result.balance });
     lines.push({
       kind: "payable",
       amount: result.payable,
-      total: result.balance + result.payout,
+      total: result.balance + result.payout - recouped,
       threshold: deal.threshold,
       isHeld: result.carry > 0,
       isOwed: result.carry < 0,
@@ -1296,6 +1553,7 @@
       lines.push({ kind: "paid", amount: afterWithholding(result.payable, result.withheld) });
     }
     lines.push({ kind: "carry", amount: result.carry });
+    if (lent > 0) lines.push({ kind: "advance", amount: result.advanceLeft, before: lent });
 
     var terms = [
       flat
@@ -1311,6 +1569,10 @@
       terms.push({ name: "withholding", value: result.withholdingRate, fromFile: fromFile("withholding") });
     }
     if (row.hold) terms.push({ name: "hold", value: true, fromFile: true });
+    if (lent > 0 || row.advanceFromFile) {
+      terms.push({ name: "advance", value: lent, fromFile: Boolean(row.advanceFromFile) });
+      terms.push({ name: "recoup", value: result.recoupRate, fromFile: Boolean(row.recoupFromFile) });
+    }
     return { lines: lines, terms: terms };
   }
 
@@ -1329,6 +1591,12 @@
   // the same partner name are added up first. Names match the way they do
   // when rows are added up: letter case and spaces at either end are ignored.
   // An entry with no name cannot be matched, so it is left out and counted.
+  // An entry may carry id, the cell of a partner ID column. Entries with the
+  // same ID are one partner whatever their names say, on each side and from
+  // one side to the other, so a renamed partner is "both" and not one that
+  // dropped out and one that is new. When only one of the two sides has an
+  // ID for a partner, as with an older file that has no ID column, the two
+  // are matched by name. Two different IDs never match.
   // Returns { rows, totals, counts, unnamed }.
   // rows: [{ partner, status, previousGross, gross, grossChange, grossPercent,
   //   previousPayout, payout, payoutChange, payoutPercent }]. This period's
@@ -1337,25 +1605,35 @@
   //   amounts of null, a dropped one has current amounts of null, and the
   //   change counts the missing side as zero, so a dropped partner with
   //   revenue last period is down 100 percent. A percent is null when the
-  //   previous amount is not above zero.
+  //   previous amount is not above zero. A partner with an ID also has id
+  //   and names, the earlier names of that partner. partner is then the
+  //   latest name: this period's when it has one.
   // totals: the same amounts added up over every row.
   // counts: { both, added, dropped }.
-  // unnamed: { current, previous }, how many entries had no name.
+  // unnamed: { current, previous }, how many entries had neither a name nor
+  //   an ID.
   function comparePeriods(current, previous) {
     function gather(list) {
       var map = new Map();
       var unnamed = 0;
       list.forEach(function (item) {
-        var key = partnerKey(item.partner);
+        var key = matchKey(item);
         if (key === "") {
           unnamed++;
           return;
         }
         var entry = map.get(key);
         if (!entry) {
-          entry = { partner: partnerName(item.partner), gross: 0, payout: 0 };
+          entry = { partner: partnerName(item.partner), id: partnerId(item.id), trail: nameTrail(), gross: 0, payout: 0 };
           map.set(key, entry);
         }
+        entry.trail.add(item.partner);
+        // Names an earlier step already found for this ID are kept.
+        (Array.isArray(item.names) ? item.names : []).forEach(function (name) {
+          if (entry.extra === undefined) entry.extra = [];
+          entry.extra.push(name);
+        });
+        if (entry.id !== "" && entry.trail.latest() !== null) entry.partner = entry.trail.latest();
         entry.gross += item.gross;
         entry.payout += item.payout;
       });
@@ -1363,15 +1641,40 @@
     }
     var now = gather(current);
     var then = gather(previous);
+    // Same ID, or the same name with no ID on either side.
+    var pairs = new Map();
+    var taken = new Set();
+    now.map.forEach(function (entry, key) {
+      if (then.map.has(key)) {
+        pairs.set(key, key);
+        taken.add(key);
+      }
+    });
+    // What is left is matched by name when one of the two has no ID.
+    var open = new Map();
+    then.map.forEach(function (entry, key) {
+      var name = partnerKey(entry.partner);
+      if (taken.has(key) || name === "" || open.has(name)) return;
+      open.set(name, key);
+    });
+    now.map.forEach(function (entry, key) {
+      if (pairs.has(key)) return;
+      var name = partnerKey(entry.partner);
+      var other = name === "" ? undefined : open.get(name);
+      if (other === undefined || taken.has(other)) return;
+      if (entry.id !== "" && then.map.get(other).id !== "") return;
+      pairs.set(key, other);
+      taken.add(other);
+    });
     var rows = [];
     var totals = { previousGross: 0, gross: 0, previousPayout: 0, payout: 0 };
     var counts = { both: 0, added: 0, dropped: 0 };
-    function add(partner, before, after) {
+    function add(before, after) {
       var status = before && after ? "both" : after ? "new" : "dropped";
       var was = before || { gross: 0, payout: 0 };
       var is = after || { gross: 0, payout: 0 };
-      rows.push({
-        partner: partner,
+      var row = {
+        partner: (after || before).partner,
         status: status,
         previousGross: before ? was.gross : null,
         gross: after ? is.gross : null,
@@ -1381,7 +1684,22 @@
         payout: after ? is.payout : null,
         payoutChange: is.payout - was.payout,
         payoutPercent: percentChange(was.payout, is.payout),
-      });
+      };
+      var id = (after && after.id) || (before && before.id) || "";
+      if (id !== "") {
+        // Oldest first: last period's names, then this period's.
+        var trail = nameTrail();
+        [before, after].forEach(function (side) {
+          if (!side) return;
+          (side.extra || []).forEach(trail.add);
+          side.trail.earlier().forEach(trail.add);
+          trail.add(side.partner);
+        });
+        row.id = id;
+        row.names = trail.earlier();
+        if (trail.latest() !== null) row.partner = trail.latest();
+      }
+      rows.push(row);
       counts[status === "new" ? "added" : status]++;
       totals.previousGross += was.gross;
       totals.gross += is.gross;
@@ -1389,10 +1707,10 @@
       totals.payout += is.payout;
     }
     now.map.forEach(function (entry, key) {
-      add(entry.partner, then.map.get(key), entry);
+      add(pairs.has(key) ? then.map.get(pairs.get(key)) : null, entry);
     });
     then.map.forEach(function (entry, key) {
-      if (!now.map.has(key)) add(entry.partner, entry, null);
+      if (!taken.has(key)) add(entry, null);
     });
     totals.grossChange = totals.gross - totals.previousGross;
     totals.grossPercent = percentChange(totals.previousGross, totals.gross);
@@ -1444,6 +1762,8 @@
   //   The balance a partner brings in is what this period carried forward,
   //   held or negative. A balance in the file is not used twice.
   //   A hold is for one period, so no payment is on hold.
+  //   What is left of an advance after this period is the advance the
+  //   partner brings in. An advance in the file is not used twice.
   //   Adjustments, from the file or from an adjustments file, are one-off
   //   and are not repeated. Refunds are part of revenue and change with it.
   // Returns { rows, totals, problems, left }.
@@ -1483,7 +1803,7 @@
       }
       // A row that was skipped for its adjustment stays skipped.
       if (!usableAdjust(row.adjust)) faults.push("the adjustment is not a usable amount");
-      var key = combine ? partnerKey(row.partner) : "";
+      var key = combine ? matchKey(row) : "";
       var owner = index;
       if (key !== "") {
         if (!first.has(key)) first.set(key, index);
@@ -1492,13 +1812,17 @@
       var known = bases.get(owner);
       if (!known) bases.set(owner, basis);
       else if (known.kind !== basis.kind || known.percent !== basis.percent) bases.set(owner, { kind: "mixed", percent: null });
-      return { partner: row.partner, gross: gross, currency: row.currency, terms: row.terms, faults: faults };
+      var next = { partner: row.partner, gross: gross, currency: row.currency, terms: row.terms, faults: faults };
+      if (row.id !== undefined) next.id = row.id;
+      return next;
     });
     var carried = new Map();
+    var carriedAdvances = new Map();
     current.rows.forEach(function (item) {
       carried.set(item.index, item.result.carry);
+      carriedAdvances.set(item.index, isNumber(item.result.advanceLeft) ? item.result.advanceLeft : 0);
     });
-    var later = batch(deal, nextRows, Object.assign({}, options, { carried: carried }));
+    var later = batch(deal, nextRows, Object.assign({}, options, { carried: carried, carriedAdvances: carriedAdvances }));
     var byIndex = new Map();
     later.rows.forEach(function (item) {
       byIndex.set(item.index, item);
@@ -1714,9 +2038,23 @@
   //   A partner with no row in a period, or one skipped there, keeps its
   //   balance for a later period.
   // A row with no period or no partner name cannot be placed and is listed.
+  // A row may carry id, the cell of a partner ID column. Rows with the same
+  // ID are one partner in every period, whatever their names say, so a
+  // renamed partner keeps its balance, its advance, and its running totals.
+  // The name shown is the one in its latest row. See matchKey.
+  // An advance follows the same rule as a balance: what is left of it after
+  // a period is the advance the partner brings into its next one, and an
+  // advance in the file is used only in the first period it is paid in.
+  // options.cumulative: leave it out and every period's tiers start again
+  // at zero, as one period on its own does. Set it and a partner's tier
+  // position is cumulative across the periods of the run: each period's
+  // net revenue is paid at the rates its position reaches. See shareAt. The
+  // position starts at zero in the first period of the run and counts the
+  // periods the partner was paid in. The guarantee, the cap, and the
+  // threshold stay per period.
   // Returns { error } when there are more than MAX_PERIODS periods, with
   // count as well. Otherwise { periods, partners, lines, problems, totals,
-  // order }.
+  // order, cumulative, advance }.
   // periods: [{ name, partners, gross, payout, payable, carry, owed,
   //   skipped, runningPayout, runningPaid }] in order. carry is the held
   //   balance every partner has once that period is done, and owed the
@@ -1726,13 +2064,24 @@
   //   order they first appear. periods counts the periods the partner was
   //   paid in, and carry is the balance it holds after its last one.
   // lines: one per partner per period it was paid in, partner by partner:
-  //   { partner, period, periodIndex, result, count, runningPayout,
-  //   runningPaid }. result is what calculate returned.
+  //   { partner, period, periodIndex, result, count, tiered, runningPayout,
+  //   runningPaid }. result is what calculate returned. tiered is true when
+  //   the partner was paid by tiers in that period.
   // problems: [{ index, partner, period, reason }]. index is the row in the
   //   file, counted from 0.
   // totals: { partners, gross, payout, payable, carry, owed }. carry and
   //   owed add up what every partner holds at the end of the run.
   // order: "sorted" or "file".
+  // cumulative: true when tiers were cumulative across the run. Each line's
+  //   result.position is then the net revenue before that period.
+  // advance: { partners, brought, recouped, left, periods }. partners counts
+  //   the partners that brought an advance into the run and brought adds
+  //   those up. recouped is what the run recouped and left what is still
+  //   unrecouped after it. periods has one { recouped, left } per period:
+  //   what that period recouped and what every partner still has unrecouped
+  //   once it is done.
+  // A partner or a line with a partner ID also has id, and a partner has
+  //   names, its earlier names. A partner has recouped and advanceLeft too.
   function periodRun(deal, rows, options) {
     var problems = [];
     var names = [];
@@ -1743,7 +2092,7 @@
         problems.push({ index: index, partner: row.partner, period: "", reason: "the row has no period" });
         return;
       }
-      if (partnerKey(row.partner) === "") {
+      if (matchKey(row) === "") {
         problems.push({ index: index, partner: row.partner, period: name, reason: "the row has no partner name, so no balance can be carried for it" });
         return;
       }
@@ -1775,7 +2124,11 @@
         return left < right ? -1 : left > right ? 1 : 0;
       });
     }
+    var cumulative = Boolean(options && options.cumulative);
     var balances = new Map();
+    var advances = new Map();
+    var positions = new Map();
+    var lent = { partners: 0, brought: 0, recouped: 0, left: 0, periods: [] };
     var partners = [];
     var byKey = new Map();
     var cells = [];
@@ -1783,7 +2136,11 @@
     var runningPayout = 0;
     var runningPaid = 0;
     names.forEach(function (period, periodIndex) {
-      var result = batch(deal, period.rows, Object.assign({}, options, { combine: true, balances: balances, carried: null }));
+      var result = batch(
+        deal,
+        period.rows,
+        Object.assign({}, options, { combine: true, balances: balances, advances: advances, positions: cumulative ? positions : null, carried: null, carriedAdvances: null }),
+      );
       result.problems.forEach(function (problem) {
         var entry = { index: period.indexes[problem.index], partner: problem.partner, period: period.name, reason: problem.reason };
         if (problem.count > 1) entry.count = problem.count;
@@ -1792,26 +2149,44 @@
       var held = 0;
       var owed = 0;
       result.rows.forEach(function (item) {
-        var key = partnerKey(item.partner);
+        var key = matchKey(item);
         var partner = byKey.get(key);
         if (!partner) {
-          partner = { partner: partnerName(item.partner), periods: 0, gross: 0, payout: 0, payable: 0, carry: 0, order: partners.length };
+          partner = { partner: partnerName(item.partner), periods: 0, gross: 0, payout: 0, payable: 0, carry: 0, recouped: 0, advanceLeft: 0, order: partners.length };
+          if (item.id !== undefined) {
+            partner.id = item.id;
+            partner.trail = nameTrail();
+          }
           byKey.set(key, partner);
           partners.push(partner);
+          if (item.result.advance > 0) {
+            lent.partners++;
+            lent.brought += item.result.advance;
+          }
+        }
+        if (partner.trail) {
+          item.names.forEach(partner.trail.add);
+          partner.trail.add(item.partner);
         }
         partner.periods++;
         partner.gross += item.result.gross;
         partner.payout += item.result.payout;
         partner.payable += item.result.payable;
         partner.carry = item.result.carry;
+        partner.recouped += item.result.recouped;
+        partner.advanceLeft = item.result.advanceLeft;
         balances.set(key, item.result.carry);
+        advances.set(key, item.result.advanceLeft);
+        if (cumulative) positions.set(key, (positions.get(key) || 0) + item.result.net);
         cells.push({
+          owner: partner,
           partner: partner.partner,
           order: partner.order,
           period: period.name,
           periodIndex: periodIndex,
           result: item.result,
           count: item.count,
+          tiered: item.deal.model === "tiered",
           runningPayout: partner.payout,
           runningPaid: partner.payable,
         });
@@ -1822,6 +2197,13 @@
         if (balance > 0) held += balance;
         else owed += balance;
       });
+      var unrecouped = 0;
+      advances.forEach(function (amount) {
+        unrecouped += amount;
+      });
+      lent.periods.push({ recouped: result.advance.recouped, left: unrecouped });
+      lent.recouped += result.advance.recouped;
+      lent.left = unrecouped;
       runningPayout += result.totals.payout;
       runningPaid += result.totals.payable;
       periods.push({
@@ -1849,14 +2231,23 @@
       if (partner.carry > 0) totals.carry += partner.carry;
       else totals.owed += partner.carry;
       delete partner.order;
+      // A partner with an ID is shown under its latest name.
+      if (partner.trail) {
+        if (partner.trail.latest() !== null) partner.partner = partner.trail.latest();
+        partner.names = partner.trail.earlier();
+        delete partner.trail;
+      }
     });
     cells.forEach(function (cell) {
+      cell.partner = cell.owner.partner;
+      if (cell.owner.id !== undefined) cell.id = cell.owner.id;
+      delete cell.owner;
       delete cell.order;
     });
     problems.sort(function (a, b) {
       return a.index - b.index;
     });
-    return { periods: periods, partners: partners, lines: cells, problems: problems, totals: totals, order: dated || numbered ? "sorted" : "file" };
+    return { periods: periods, partners: partners, lines: cells, problems: problems, totals: totals, order: dated || numbered ? "sorted" : "file", cumulative: cumulative, advance: lent };
   }
 
   // What is paid after withholding, as shown: the amount due to the cent less
@@ -1886,6 +2277,10 @@
     readCurrency: readCurrency,
     currencyCodes: currencyCodes,
     comparePeriods: comparePeriods,
+    shareAt: shareAt,
+    partnerId: partnerId,
+    matchKey: matchKey,
+    MAX_NAMES: MAX_NAMES,
     applyLedger: applyLedger,
     ledgerReport: ledgerReport,
     concentration: concentration,
