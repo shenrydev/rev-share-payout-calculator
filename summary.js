@@ -97,7 +97,8 @@
 
   // Every partner in a file: the terms in use, the totals the page shows, and
   // the partners with the largest payouts. `input` is
-  //   { deal, batch, fileName, ledger, forecast, applied, whatIf, run }
+  //   { deal, batch, fileName, ledger, forecast, applied, whatIf, run,
+  //     ownId, showAdvance }
   // where deal is the page's deal with the default withholding rate and batch
   // is what RevShare.batch returned. ledger and forecast are optional: what
   // RevShare.ledgerReport and RevShare.forecast returned. With a forecast,
@@ -105,7 +106,9 @@
   // applied is the words for a what-if the user applied, or "". whatIf is
   // { result, words } for one that is not applied: what RevShare.whatIf
   // returned and the change in words. run is { result, fileName }: what
-  // RevShare.periodRun returned for a file with several periods.
+  // RevShare.periodRun returned for a file with several periods. ownId is
+  // true when a partner ID column is picked, and showAdvance when an advance
+  // column is. Lines about either are written only then.
   function batchMarkdown(input, format) {
     var batch = input.batch;
     var totals = batch.totals;
@@ -122,6 +125,12 @@
       return row.fromFile && row.fromFile.length > 0;
     }).length;
     if (own > 0) lines.push(item("Partners with terms from the file", format.count(own)));
+    if (input.ownId) {
+      var renamed = batch.rows.filter(function (row) {
+        return row.names && row.names.length > 0;
+      }).length;
+      lines.push(item("Partners matched by", "partner ID, not by name" + (renamed > 0 ? ". " + format.count(renamed) + (renamed === 1 ? " payout is" : " payouts are") + " for a partner with more than one name, shown under the latest" : "")));
+    }
 
     lines.push("", "### Totals", "");
     lines.push(item("Partners", format.count(totals.partners)));
@@ -135,6 +144,12 @@
     if (withholding) {
       lines.push(item("Withheld", format.money(payment.withheld) + " from " + people(format, payment.withheldPartners)));
       lines.push(item("Paid after withholding", format.money(paidAfter)));
+    }
+    // Advances: what this period recouped, and what is still unrecouped.
+    var lent = batch.advance;
+    if (lent && (input.showAdvance || lent.partners > 0)) {
+      lines.push(item("Advance recouped this period", format.money(lent.recouped) + " from " + format.count(lent.recoupedPartners) + (lent.recoupedPartners === 1 ? " payout" : " payouts") + ", not paid again"));
+      lines.push(item("Unrecouped advance balance", format.money(lent.left) + " of the " + format.money(lent.brought) + " brought in by " + people(format, lent.partners)));
     }
     if (batch.skipped > 0) lines.push(item(batch.combined ? "Partners skipped" : "Rows skipped", format.count(batch.skipped)));
     // What an adjustments file did, when one is loaded. See RevShare.ledgerReport.
@@ -267,14 +282,36 @@
       if (run.fileName) lines.push("- **File:** " + escapeMarkdown(run.fileName));
       lines.push(item("Periods", format.count(run.result.periods.length) + (run.result.order === "sorted" ? ", in the order of their names" : ", in the order they first appear in the file")));
       lines.push(item("Partners", format.count(all.partners)));
+      // Which way tiers were applied is always said.
+      lines.push(item("Tiers", run.result.cumulative ? "year to date. A partner's tier position is cumulative across the periods of this run, starting from zero in the first one" : "each period on its own. Every period's tiers start again at zero"));
       lines.push(item("Total payout, all periods", format.money(all.payout)));
       lines.push(item("Paid, all periods", format.money(all.payable)));
       lines.push(item("Held balance after the last period", format.money(all.carry)));
       if (all.owed < 0) lines.push(item("Negative balance after the last period", format.money(all.owed)));
+      var runLent = run.result.advance;
+      var withAdvance = Boolean(runLent && runLent.partners > 0);
+      if (withAdvance) {
+        lines.push(item("Advance recouped, all periods", format.money(runLent.recouped) + " of the " + format.money(runLent.brought) + " brought in by " + people(format, runLent.partners)));
+        lines.push(item("Unrecouped advance balance after the last period", format.money(runLent.left)));
+      }
+      var renamedInRun = run.result.partners.filter(function (partner) {
+        return partner.names && partner.names.length > 0;
+      }).length;
+      if (renamedInRun > 0) lines.push(item("Partners matched by ID under more than one name", format.count(renamedInRun) + ", each with one history, shown under the latest name"));
       if (run.result.problems.length > 0) lines.push(item("Rows or partners left out", format.count(run.result.problems.length)));
-      lines.push("", tableLine(["Period", "Partners", "Gross revenue", "Total payout", "Paid now", "Held balance carried forward", "Running total payout"]), "| --- | --- | --- | --- | --- | --- | --- |");
-      run.result.periods.forEach(function (period) {
-        lines.push(tableLine([period.name, format.count(period.partners), format.money(period.gross), format.money(period.payout), format.money(period.payable), format.money(period.carry), format.money(period.runningPayout)]));
+      var periodTitles = ["Period", "Partners", "Gross revenue", "Total payout", "Paid now", "Held balance carried forward", "Running total payout"];
+      if (withAdvance) periodTitles.push("Advance recouped this period", "Unrecouped advance balance");
+      lines.push(
+        "",
+        tableLine(periodTitles),
+        "| " + periodTitles.map(function () {
+          return "---";
+        }).join(" | ") + " |",
+      );
+      run.result.periods.forEach(function (period, index) {
+        var cells = [period.name, format.count(period.partners), format.money(period.gross), format.money(period.payout), format.money(period.payable), format.money(period.carry), format.money(period.runningPayout)];
+        if (withAdvance) cells.push(format.money(runLent.periods[index].recouped), format.money(runLent.periods[index].left));
+        lines.push(tableLine(cells));
       });
       // Largest total payout first. Ties keep the file's order.
       var leaders = run.result.partners

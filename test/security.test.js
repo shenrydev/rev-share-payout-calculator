@@ -344,11 +344,14 @@ test("a hostile hold or withholding cell is never used, repeated, or written out
 test("the columns for holds and withholding come last in the payouts download", () => {
   const app = read("app.js");
   const pushes = [...app.slice(app.indexOf("function exportBatch"), app.indexOf("var rows = [header];")).matchAll(/header\.push\(([^\n]*)\);/g)].map((m) => m[1]);
-  // The next period estimate, added later, comes after them, as every newer column does.
-  assert.deepEqual(pushes.slice(-3), [
+  // The next period estimate, added later, comes after them, as every newer
+  // column does. So do the columns for advances and for partner IDs.
+  assert.deepEqual(pushes.slice(-5), [
     '"Refunds", "Clawback from refunds", "Adjustment applied", "Original currency", "Original gross revenue", "Rate used"',
     '"Payment on hold", "Withholding %", "Withheld", "Paid after withholding"',
     '"Next period assumption", "Estimated next period gross revenue", "Estimated next period payout", "Estimated next period paid now", "Estimated next period balance to carry forward"',
+    '"Advance brought in", "Recoupment %", "Advance recouped this period", "Unrecouped advance balance"',
+    '"Partner ID", "Earlier names"',
   ]);
   // The first columns are where they have always been.
   assert.match(app, /var header = \["Partner", "Gross revenue", "Deductions", "Net revenue", "Payout", "Held balance in", "Paid now", "Held", "Balance to carry forward", "Effective rate %", "Status"\];/);

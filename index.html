@@ -221,13 +221,23 @@
               <select id="col-revenue"></select>
             </div>
             <div class="field">
+              <label for="col-id">Partner ID column</label>
+              <select id="col-id"></select>
+              <p class="help">
+                Optional. When a row has an ID, the partner is matched by the ID and not by
+                the name, so a renamed partner stays one partner. The latest name is shown and
+                earlier names are listed. IDs match exactly, letter case included.
+              </p>
+            </div>
+            <div class="field">
               <label for="row-mode">Rows for the same partner</label>
               <select id="row-mode">
                 <option value="each">Each row is its own payout</option>
                 <option value="combine">Add up rows for the same partner</option>
               </select>
               <p class="help">
-                Adding up matches partner names, ignoring letter case and spaces at either end.
+                Adding up matches partner names, ignoring letter case and spaces at either end,
+                or partner IDs when the file has them.
                 The guarantee, cap, threshold, and held balance then apply once per partner. A
                 partner whose rows carry different terms is skipped and listed.
               </p>
@@ -300,6 +310,26 @@
               <p class="error" id="withholding-error" role="alert" hidden></p>
             </div>
           </div>
+          <h3 class="spaced">Advances, if the file has them</h3>
+          <p class="help">
+            An advance is money paid to a partner ahead of its earnings. Put what is still
+            unrecouped in a column. Each period it is recouped from the partner's payout, all
+            of the payout or the percent you give, until none is left. What is recouped is not
+            paid again, and the rest of the advance is carried as the unrecouped balance. The
+            payout itself, and what you keep, do not change.
+          </p>
+          <div class="columns columns-terms">
+            <div class="field">
+              <label for="col-advance">Advance column ($)</label>
+              <select id="col-advance"></select>
+              <p class="help">The unrecouped advance each partner brings in. Blank means none.</p>
+            </div>
+            <div class="field">
+              <label for="col-recoup">Recoupment column (%)</label>
+              <select id="col-recoup"></select>
+              <p class="help">The percent of each payout that recoups the advance. Blank means 100.</p>
+            </div>
+          </div>
           <h3 class="spaced">Currencies, refunds, and clawbacks, if the file has them</h3>
           <p class="help">
             Revenue below zero is a refund. It lowers the share, and a minimum guarantee does not
@@ -365,6 +395,11 @@
               <div class="field">
                 <label for="ledger-partner">Adjustments, partner name column</label>
                 <select id="ledger-partner"></select>
+              </div>
+              <div class="field">
+                <label for="ledger-id">Adjustments, partner ID column</label>
+                <select id="ledger-id"></select>
+                <p class="help">Optional. A line with an ID goes to the partner with that ID in the partner file.</p>
               </div>
               <div class="field">
                 <label for="ledger-amount">Adjustments, amount column</label>
@@ -434,6 +469,14 @@
             <div id="batch-net-box" hidden>
               <dt>Paid after withholding</dt>
               <dd id="batch-net">$0</dd>
+            </div>
+            <div id="batch-recouped-box" hidden>
+              <dt>Advance recouped this period</dt>
+              <dd id="batch-recouped">$0</dd>
+            </div>
+            <div id="batch-advance-box" hidden>
+              <dt>Unrecouped advance balance</dt>
+              <dd id="batch-advance">$0</dd>
             </div>
           </dl>
           <p id="batch-note" class="help"></p>
@@ -678,7 +721,8 @@
           <p class="help">
             Load a second CSV to see what changed for each partner: the payouts file this page
             made last period, or last period's partner file. Partners are matched by name,
-            ignoring letter case and spaces at either end.
+            ignoring letter case and spaces at either end, or by partner ID when both files
+            have one.
           </p>
           <div class="actions">
             <label class="button pick" for="previous-file">Choose last period's CSV</label>
@@ -693,6 +737,11 @@
               <div class="field">
                 <label for="prev-partner">Last period, partner name column</label>
                 <select id="prev-partner"></select>
+              </div>
+              <div class="field">
+                <label for="prev-id">Last period, partner ID column</label>
+                <select id="prev-id"></select>
+                <p class="help">Optional. With an ID on both sides, a renamed partner is matched to itself.</p>
               </div>
               <div class="field">
                 <label for="prev-revenue">Last period, gross revenue column</label>
@@ -736,7 +785,7 @@
             <div class="table-wrap">
               <table>
                 <thead>
-                  <tr>
+                  <tr id="period-head">
                     <th scope="col">Partner</th>
                     <th scope="col">Status</th>
                     <th scope="col">Gross revenue, last period</th>
@@ -759,12 +808,15 @@
             2026-01, 2026-02, and 2026-03. Each period is worked out in turn with the deal on
             the page and the terms in that file, and what a partner carries out of one period,
             held or negative, comes into its next one. You get each partner's payout per
-            period and a running total. Up to 24 periods.
+            period and a running total. Up to 24 periods. Tiers start again at zero every
+            period unless you turn on year-to-date tiers below. An advance in the file is
+            recouped period by period, and what is left of it is carried along.
           </p>
           <div class="actions">
             <label class="button pick" for="run-file">Choose a CSV with several periods</label>
             <input id="run-file" class="offscreen" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
             <button type="button" id="run-sample" class="button">Try it with three sample periods</button>
+            <button type="button" id="run-sample-terms" class="button">Try it with sample tiers, an advance, and a renamed partner</button>
             <button type="button" id="run-clear" class="button" hidden>Remove the periods file</button>
             <span id="run-status" class="help" role="status"></span>
           </div>
@@ -774,6 +826,14 @@
               <div class="field">
                 <label for="run-partner">Periods file, partner name column</label>
                 <select id="run-partner"></select>
+              </div>
+              <div class="field">
+                <label for="run-id">Periods file, partner ID column</label>
+                <select id="run-id"></select>
+                <p class="help">
+                  Optional. A partner with an ID keeps one history across the periods when its
+                  name changes: its balance, its advance, and its running totals.
+                </p>
               </div>
               <div class="field">
                 <label for="run-period">Periods file, period column</label>
@@ -788,6 +848,17 @@
                 <select id="run-revenue"></select>
               </div>
             </div>
+            <div class="check">
+              <input id="run-cumulative" type="checkbox" />
+              <label for="run-cumulative">Year-to-date tiers: a partner's tier position is cumulative across the periods in this run</label>
+              <p class="help">
+                Off, every period's tiers start again at zero. On, each period's net revenue is
+                paid at the rates its cumulative position reaches, starting from zero in the
+                first period of the run. A flat rate is not changed by this. The guarantee, the
+                cap, and the threshold stay per period.
+              </p>
+            </div>
+            <p id="run-mode" class="estimate-label" role="status"></p>
             <p id="run-note" class="help"></p>
             <div id="run-results">
               <dl class="stats stats-wide">
@@ -815,6 +886,14 @@
                   <dt>Negative balance after the last period</dt>
                   <dd id="run-owed">$0</dd>
                 </div>
+                <div id="run-recouped-box" hidden>
+                  <dt>Advance recouped, all periods</dt>
+                  <dd id="run-recouped">$0</dd>
+                </div>
+                <div id="run-advance-box" hidden>
+                  <dt>Unrecouped advance balance after the last period</dt>
+                  <dd id="run-advance">$0</dd>
+                </div>
               </dl>
               <div id="run-problems" hidden>
                 <h4 class="spaced">Rows left out of the run</h4>
@@ -828,7 +907,7 @@
               <div class="table-wrap">
                 <table aria-labelledby="run-period-title">
                   <thead>
-                    <tr>
+                    <tr id="run-period-head">
                       <th scope="col">Period</th>
                       <th scope="col">Partners</th>
                       <th scope="col">Gross revenue</th>
@@ -847,7 +926,7 @@
               <div class="table-wrap">
                 <table aria-labelledby="run-partner-title">
                   <thead>
-                    <tr>
+                    <tr id="run-head">
                       <th scope="col">Partner</th>
                       <th scope="col">Period</th>
                       <th scope="col">Gross revenue</th>

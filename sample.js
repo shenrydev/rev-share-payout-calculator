@@ -80,6 +80,25 @@
         "Fennel Yard Guides,2026-03,$40.00,,,,,,",
       ].join("\n"),
     },
+    // Three made-up periods for year-to-date tiers, an advance, and a partner
+    // ID. One partner has marginal tiers, one has whole tiers, and one
+    // brings in an advance recouped at half of each payout and changes its
+    // name in the third period while keeping its ID.
+    periodTerms: {
+      name: "sample-tiers-and-advance.csv",
+      text: [
+        "Partner ID,Partner,Period,Gross Revenue,Tiers,Advance,Recoupment %",
+        'P-201,Kestrel Row Studio,2026-01,"$9,000.00",20% to 10000; 30% to 50000; 40% above,,',
+        'P-202,Marrow Lane Books,2026-01,"$6,000.00",,"$5,000",50%',
+        'P-203,Tansy Field Audio,2026-01,"$6,000.00",20% to 10000; 30% above (whole),,',
+        'P-201,Kestrel Row Studio,2026-02,"$12,000.00",20% to 10000; 30% to 50000; 40% above,,',
+        'P-202,Marrow Lane Books,2026-02,"$8,000.00",,"$5,000",50%',
+        'P-203,Tansy Field Audio,2026-02,"$7,000.00",20% to 10000; 30% above (whole),,',
+        'P-201,Kestrel Row Studio,2026-03,"$15,000.00",20% to 10000; 30% to 50000; 40% above,,',
+        'P-202,Marrow Lane Press,2026-03,"$9,000.00",,"$5,000",50%',
+        'P-203,Tansy Field Audio,2026-03,"$8,000.00",20% to 10000; 30% above (whole),,',
+      ].join("\n"),
+    },
     // A payouts file as this page writes it, for the same made-up partners one
     // period earlier. It was made by running the page on invented revenue.
     previous: {

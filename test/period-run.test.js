@@ -414,7 +414,7 @@ test("the page reads the periods file through the same reader and limits, and it
   assert.match(html, /<div id="run" hidden>/);
   assert.match(html, /Up to 24 periods\./);
   // The download writes numbers and the page's fixed status words.
-  const block = app.slice(app.indexOf("function exportRun"), app.indexOf("function exportRun") + 1200);
+  const block = app.slice(app.indexOf("function exportRun"), app.indexOf("// The next period estimate."));
   assert.match(block, /\["Partner", "Period", "Gross revenue", "Payout", "Balance brought in", "Paid now", "Balance to carry forward", "Running total payout", "Running total paid", "Status", "Rows added up"\]/);
   assert.match(block, /saveCsv\(rows, "period-run\.csv"\);/);
   const text = sample.periods.text;

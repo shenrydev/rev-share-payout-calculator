@@ -21,7 +21,8 @@
     { name: "withholding", id: "col-withholding", label: "withholding", patterns: [/^withholding(\s*rate)?\s*(%|\(%\)|percent|pct)?$/i] },
   ];
   // The optional column with each partner's held balance. It is not a term.
-  var BALANCE_COLUMN = { name: "balance", id: "col-balance", patterns: [/carry/i, /balance/i] };
+  // A column about an advance is never taken for the held balance.
+  var BALANCE_COLUMN = { name: "balance", id: "col-balance", patterns: [/carry/i, /balance/i], skip: [/advance|recoup/i] };
   var FILE_COLUMNS = TERM_COLUMNS.concat([BALANCE_COLUMN]);
   // The optional column that marks a partner's payment as on hold. It is
   // picked for you only when the header is plainly that. The payouts file
@@ -41,6 +42,23 @@
   // change under a proposed deal, is not picked either.
   var GROWTH_COLUMN = { id: "col-growth", patterns: [/^((expected\s*|next\s*period\s*)?growth|expected\s*(revenue\s*)?change)\s*(%|\(%\)|percent|pct)?$/i] };
   var NEXT_COLUMN = { id: "col-next", patterns: [/^(next|expected|forecast)(\s*period)?\s*(gross\s*)?revenue$/i] };
+  // The optional column with each partner's ID. It is picked for you only
+  // when the header plainly says it is the partner's ID. A bare "ID" column
+  // could number the rows, so it is left for you to pick.
+  var ID_COLUMN = { id: "col-id", patterns: [/^(partner|publisher|affiliate|creator)[\s_-]*id$/i] };
+  // The optional columns for an advance: what is still unrecouped, and the
+  // percent of each payout that recoups it. The payouts file from this page
+  // names what came in and what was recouped another way, so only the
+  // unrecouped balance and the rate are read back.
+  var ADVANCE_COLUMN = { name: "advance", id: "col-advance", patterns: [/^(unrecouped\s*|outstanding\s*)?advance(\s*balance)?$/i] };
+  var RECOUP_COLUMN = { name: "recoup", id: "col-recoup", patterns: [/^recoup(ment)?(\s*rate)?\s*(%|\(%\)|percent|pct)?$/i] };
+  // A partner ID column, or the earlier names this page writes, is never
+  // taken for the partner name.
+  var PARTNER_SKIP = ID_COLUMN.patterns.concat([/^earlier names$/i]);
+  // The most earlier names of a partner one table cell spells out.
+  var MAX_NAMES_SHOWN = 5;
+  // Every optional column picker of the partner file that is not a term.
+  var EXTRA_COLUMNS = [HOLD_COLUMN, ADJUST_COLUMN, CURRENCY_COLUMN, GROWTH_COLUMN, NEXT_COLUMN, ID_COLUMN, ADVANCE_COLUMN, RECOUP_COLUMN];
   var PARTNER_PATTERNS = [/^(partner|publisher|affiliate|creator)(\s*name)?$/i, /partner|publisher|affiliate|creator/i, /name|account/i];
   var REVENUE_PATTERNS = [/^(gross\s*)?revenue$/i, /gross/i, /revenue|sales|gmv/i, /amount|total/i];
   // Rate fields are made for this many currency codes at most.
@@ -335,6 +353,7 @@
     periods: null,
     run: null,
     runResult: null,
+    runView: null,
     whatIf: null,
     applied: [],
     rateText: {},
@@ -860,13 +879,13 @@
     state.file = file;
     // A new file starts from its own terms. Nothing applied before is kept.
     state.applied = [];
-    var partnerGuess = guess(file.headers, PARTNER_PATTERNS);
+    var partnerGuess = guess(file.headers, PARTNER_PATTERNS, PARTNER_SKIP);
     // Next period's revenue is never taken for this period's.
     var revenueGuess = guess(file.headers, REVENUE_PATTERNS, NEXT_COLUMN.patterns);
     fillSelect("col-partner", file.headers, partnerGuess === -1 ? 0 : partnerGuess);
     fillSelect("col-revenue", file.headers, revenueGuess === -1 ? file.headers.length - 1 : revenueGuess);
-    FILE_COLUMNS.concat([HOLD_COLUMN, ADJUST_COLUMN, CURRENCY_COLUMN, GROWTH_COLUMN, NEXT_COLUMN]).forEach(function (column) {
-      fillSelect(column.id, file.headers, guess(file.headers, column.patterns), "Not in the file");
+    FILE_COLUMNS.concat(EXTRA_COLUMNS).forEach(function (column) {
+      fillSelect(column.id, file.headers, guess(file.headers, column.patterns, column.skip), "Not in the file");
     });
     byId("row-mode").value = "each";
     state.shown = PAGE;
@@ -879,15 +898,16 @@
   function loadPrevious(text, fileName) {
     var file = readText(text, fileName, byId("previous-error"), byId("previous-status"));
     if (!file) return;
-    var partnerGuess = guess(file.headers, PARTNER_PATTERNS);
+    var partnerGuess = guess(file.headers, PARTNER_PATTERNS, PARTNER_SKIP);
     var revenueGuess = guess(file.headers, REVENUE_PATTERNS);
     fillSelect("prev-partner", file.headers, partnerGuess === -1 ? 0 : partnerGuess);
     fillSelect("prev-revenue", file.headers, revenueGuess === -1 ? file.headers.length - 1 : revenueGuess);
     fillSelect("prev-payout", file.headers, guess(file.headers, [/^payout$/i]), "Work it out with the deal on the page");
+    fillSelect("prev-id", file.headers, guess(file.headers, ID_COLUMN.patterns), "Not in the file");
     file.adjust = guess(file.headers, ADJUST_COLUMN.patterns);
     file.currency = guess(file.headers, CURRENCY_COLUMN.patterns);
     file.terms = FILE_COLUMNS.map(function (column) {
-      return { name: column.name, index: guess(file.headers, column.patterns) };
+      return { name: column.name, index: guess(file.headers, column.patterns, column.skip) };
     }).filter(function (column) {
       return column.index !== -1;
     });
@@ -900,16 +920,17 @@
   function loadRun(text, fileName) {
     var file = readText(text, fileName, byId("run-error"), byId("run-status"));
     if (!file) return;
-    var partnerGuess = guess(file.headers, PARTNER_PATTERNS);
+    var partnerGuess = guess(file.headers, PARTNER_PATTERNS, PARTNER_SKIP);
     var revenueGuess = guess(file.headers, REVENUE_PATTERNS, NEXT_COLUMN.patterns);
     fillSelect("run-partner", file.headers, partnerGuess === -1 ? 0 : partnerGuess);
     fillSelect("run-period", file.headers, guess(file.headers, PERIOD_PATTERNS), "Choose the period column");
     fillSelect("run-revenue", file.headers, revenueGuess === -1 ? file.headers.length - 1 : revenueGuess);
+    fillSelect("run-id", file.headers, guess(file.headers, ID_COLUMN.patterns), "Not in the file");
     file.adjust = guess(file.headers, ADJUST_COLUMN.patterns);
     file.currency = guess(file.headers, CURRENCY_COLUMN.patterns);
-    file.terms = FILE_COLUMNS.concat([HOLD_COLUMN])
+    file.terms = FILE_COLUMNS.concat([HOLD_COLUMN, ADVANCE_COLUMN, RECOUP_COLUMN])
       .map(function (column) {
-        return { name: column.name, index: guess(file.headers, column.patterns) };
+        return { name: column.name, index: guess(file.headers, column.patterns, column.skip) };
       })
       .filter(function (column) {
         return column.index !== -1;
@@ -934,6 +955,7 @@
     var rows = fileRows(file, {
       partner: Number(byId("run-partner").value),
       revenue: Number(byId("run-revenue").value),
+      id: Number(byId("run-id").value),
       adjust: file.adjust,
       currency: file.currency,
       terms: file.terms,
@@ -948,8 +970,9 @@
   function loadLedger(text, fileName) {
     var file = readText(text, fileName, byId("ledger-error"), byId("ledger-status"));
     if (!file) return;
-    var partnerGuess = guess(file.headers, PARTNER_PATTERNS);
+    var partnerGuess = guess(file.headers, PARTNER_PATTERNS, PARTNER_SKIP);
     var amountGuess = guess(file.headers, LEDGER_AMOUNT_PATTERNS);
+    fillSelect("ledger-id", file.headers, guess(file.headers, ID_COLUMN.patterns), "Not in the file");
     fillSelect("ledger-partner", file.headers, partnerGuess === -1 ? 0 : partnerGuess);
     fillSelect("ledger-amount", file.headers, amountGuess === -1 ? file.headers.length - 1 : amountGuess);
     fillSelect("ledger-note", file.headers, guess(file.headers, LEDGER_NOTE_PATTERNS), "Not in the file");
@@ -971,8 +994,11 @@
     var partner = Number(byId("ledger-partner").value);
     var amount = Number(byId("ledger-amount").value);
     var note = Number(byId("ledger-note").value);
+    var id = Number(byId("ledger-id").value);
     return file.rows.map(function (row) {
-      return { partner: row[partner], amount: RevShare.parseAmount(row[amount]), note: note === -1 ? "" : row[note] };
+      var entry = { partner: row[partner], amount: RevShare.parseAmount(row[amount]), note: note === -1 ? "" : row[note] };
+      if (id !== -1) entry.id = row[id];
+      return entry;
     });
   }
 
@@ -999,6 +1025,7 @@
     list.textContent = "";
     report.problems.slice(0, MAX_PROBLEMS).forEach(function (problem) {
       var text = "Line " + count.format(problem.index + 2) + ", " + (String(problem.partner || "").trim() || "no name");
+      if (problem.reason === "no partner in the partner file has this ID") text += ", with an ID";
       if (problem.amount !== 0) text += ", " + signedMoney(problem.amount);
       list.appendChild(make("li", "", text + ": " + problem.reason + "."));
     });
@@ -1031,7 +1058,7 @@
       (String(result.largest.partner || "").trim() || "A partner with no name") +
       " gets " + money(result.largest.payout) + ", " + percent(result.largest.share) + " of the " + money(result.total) + " in payouts above zero. " +
       "The largest " + plural(result.half, "partner") + (result.half === 1 ? " gets" : " get") + " at least half of it. " +
-      "Rows with the same partner name count as one partner. A payout of zero or below is left out.";
+      "Rows with the same partner name, or the same partner ID when the file has one, count as one partner. A payout of zero or below is left out.";
   }
 
   function clearPrevious() {
@@ -1067,6 +1094,7 @@
   function fileRows(file, columns) {
     return file.rows.map(function (row) {
       var item = { partner: row[columns.partner], gross: RevShare.parseAmount(row[columns.revenue]) };
+      if (columns.id >= 0) item.id = row[columns.id];
       if (columns.adjust !== -1) {
         var cell = String(row[columns.adjust]).trim();
         item.adjust = cell === "" ? 0 : RevShare.parseAmount(cell);
@@ -1163,6 +1191,7 @@
       terms: termsText,
       status: status,
       basis: basisText,
+      names: namesText,
     };
   }
 
@@ -1217,6 +1246,8 @@
         applied: state.applied.length > 0 ? appliedWords() : "",
         whatIf: state.whatIf ? { result: state.whatIf.result, words: state.whatIf.words } : null,
         run: state.runResult ? { result: state.runResult, fileName: state.run.name } : null,
+        ownId: state.batch.ownId,
+        showAdvance: state.batch.showAdvance,
       },
       markdownFormat(),
     );
@@ -1227,13 +1258,14 @@
     if (result.carry < 0) return "Not paid, negative balance carried";
     if (result.onHold) return "Held, payment on hold";
     if (result.carry > 0) return "Held, under threshold";
-    if (result.payable === 0) return "Nothing to pay";
+    if (result.payable === 0) return result.recouped > 0 ? "Nothing to pay, recouped against the advance" : "Nothing to pay";
     var text = "Pay";
     if (result.adjustment === "guarantee") text = "Pay, at the guarantee";
     if (result.adjustment === "cap") text = "Pay, at the cap";
     if (result.balance > 0) text += ", with the held balance";
     if (result.balance < 0) text += ", less the negative balance";
     if (result.clawback < 0 || result.adjust < 0) text += ", after a clawback";
+    if (result.recouped > 0) text += ", less advance recoupment";
     if (result.withheld > 0) text += ", less withholding";
     return text;
   }
@@ -1291,6 +1323,31 @@
     return message ? NaN : rate;
   }
 
+  // The earlier names of a partner as one line of text.
+  function namesText(names) {
+    var list = names || [];
+    var text = list.slice(0, MAX_NAMES_SHOWN).join("; ");
+    if (list.length > MAX_NAMES_SHOWN) text += "; and " + plural(list.length - MAX_NAMES_SHOWN, "more name");
+    return text;
+  }
+
+  // How one period's share was worked out, tier by tier, such as
+  // "20% of $1,450 + 30% of $9,950 = $3,275". amount writes an amount.
+  function shareWork(result, amount) {
+    var used = result.bands.filter(function (band) {
+      return band.revenue !== 0;
+    });
+    if (used.length === 0) used = [result.bands[0]];
+    return (
+      used
+        .map(function (band) {
+          return percent(band.rate) + " of " + amount(band.revenue);
+        })
+        .join(" + ") +
+      " = " + amount(result.share)
+    );
+  }
+
   function renderBatch() {
     var file = state.file;
     state.batch = null;
@@ -1319,6 +1376,13 @@
     var ownTermCount = fileColumns.length;
     var holdColumn = Number(byId(HOLD_COLUMN.id).value);
     if (holdColumn !== -1) fileColumns = fileColumns.concat([{ name: HOLD_COLUMN.name, index: holdColumn }]);
+    var ownAdvance = false;
+    [ADVANCE_COLUMN, RECOUP_COLUMN].forEach(function (column) {
+      var picked = Number(byId(column.id).value);
+      if (picked === -1) return;
+      fileColumns = fileColumns.concat([{ name: column.name, index: picked }]);
+      ownAdvance = true;
+    });
     // The page's deal with the default withholding rate. A rate in the file
     // takes its place for that partner.
     var pageDeal = withholding > 0 ? Object.assign({}, state.current, { withholding: withholding }) : state.current;
@@ -1326,6 +1390,7 @@
     var columns = {
       partner: Number(byId("col-partner").value),
       revenue: Number(byId("col-revenue").value),
+      id: Number(byId(ID_COLUMN.id).value),
       adjust: Number(byId(ADJUST_COLUMN.id).value),
       currency: Number(byId(CURRENCY_COLUMN.id).value),
       growth: Number(byId(GROWTH_COLUMN.id).value),
@@ -1349,6 +1414,7 @@
       previousRows = fileRows(previous, {
         partner: Number(byId("prev-partner").value),
         revenue: Number(byId("prev-revenue").value),
+        id: Number(byId("prev-id").value),
         adjust: previous.adjust,
         currency: previous.currency,
         terms: previous.terms,
@@ -1376,7 +1442,10 @@
       });
     }
     var ledgerReport = ledger ? RevShare.ledgerReport(ledger, batch, options) : null;
-    state.batch = { current: batch, proposed: proposed, ledger: ledgerReport };
+    var ownId = columns.id !== -1;
+    var lent = batch.advance;
+    var showAdvance = ownAdvance || lent.partners > 0;
+    state.batch = { current: batch, proposed: proposed, ledger: ledgerReport, ownId: ownId, showAdvance: showAdvance };
     renderLedger(ledgerReport);
     renderConcentration(batch.rows);
 
@@ -1393,8 +1462,24 @@
     byId("batch-net").textContent = money(RevShare.afterWithholding(totals.payable, payment.withheld));
     byId("batch-withheld-box").hidden = !showWithholding;
     byId("batch-net-box").hidden = !showWithholding;
+    byId("batch-recouped").textContent = money(lent.recouped);
+    byId("batch-advance").textContent = money(lent.left);
+    byId("batch-recouped-box").hidden = !showAdvance;
+    byId("batch-advance-box").hidden = !showAdvance;
 
     var notes = [];
+    if (ownId) {
+      var withId = batch.rows.filter(function (item) {
+        return item.id !== undefined;
+      });
+      var renamed = withId.filter(function (item) {
+        return item.names.length > 0;
+      }).length;
+      notes.push(
+        "Partners are matched by the ID in the " + file.headers[columns.id] + " column, not by name. A row with a blank ID is matched by name." +
+          (renamed > 0 ? " " + plural(renamed, "payout") + (renamed === 1 ? " is" : " are") + " for a partner with more than one name. The latest name is shown and the earlier ones are listed." : ""),
+      );
+    }
     if (batch.combined) {
       notes.push(plural(batch.combined.rows, "row") + (batch.combined.rows === 1 ? " was" : " were") + " added up into " + plural(batch.combined.partners, "partner") + ".");
     } else if (batch.repeated > 0) {
@@ -1421,6 +1506,12 @@
     }
     if (showWithholding) {
       notes.push("Withholding holds back " + money(payment.withheld) + " from " + plural(payment.withheldPartners, "partner") + ", so " + money(RevShare.afterWithholding(totals.payable, payment.withheld)) + " is paid after withholding. This is arithmetic only, not tax advice.");
+    }
+    if (showAdvance) {
+      notes.push(
+        plural(lent.partners, "partner") + (lent.partners === 1 ? " brings" : " bring") + " in " + money(lent.brought) + " of unrecouped advance. " +
+          money(lent.recouped) + " is recouped from " + plural(lent.recoupedPartners, "payout") + " this period and is not paid again, and " + money(lent.left) + " is still unrecouped. Payouts and what you keep are before recoupment.",
+      );
     }
     if (totals.clawbackPartners > 0) {
       notes.push("Refunds and clawbacks took " + money(-totals.clawbacks) + " off the payout of " + plural(totals.clawbackPartners, "partner") + ".");
@@ -1464,8 +1555,15 @@
     var showBalance = ownBalance || totals.owedPartners > 0 || payment.holdPartners > 0;
     if (ownCurrency) titles.splice(1, 0, "Revenue as it came in");
     if (combine) titles.splice(1, 0, "Rows added up");
+    // Earlier names get a column only when some partner has one.
+    var showNames = batch.rows.some(function (item) {
+      return item.names !== undefined && item.names.length > 0;
+    });
+    if (ownId) titles.splice(1, 0, "Partner ID");
+    if (ownId && showNames) titles.splice(2, 0, "Earlier names");
     if (showClawbacks) titles.push("Clawbacks and adjustments");
-    if (showBalance) titles.push("Held balance in", "Paid now", "Carry forward");
+    if (showAdvance) titles.push("Advance recouped this period", "Unrecouped advance balance");
+    if (showBalance || showAdvance) titles.push("Held balance in", "Paid now", "Carry forward");
     if (showWithholding) titles.push("Withheld", "Paid after withholding");
     if (ownTerms) titles.push("Terms", "Terms from the file");
     if (proposed) titles.push("Proposed payout", "Change");
@@ -1479,6 +1577,8 @@
     batch.rows.slice(0, state.shown).forEach(function (item, index) {
       var row = make("tr");
       row.appendChild(make("td", "", item.partner));
+      if (ownId) row.appendChild(make("td", "", item.id || ""));
+      if (ownId && showNames) row.appendChild(make("td", "", namesText(item.names)));
       if (combine) row.appendChild(make("td", "", count.format(item.count)));
       if (ownCurrency) row.appendChild(make("td", "", originalText(item)));
       row.appendChild(make("td", "", money(item.result.gross)));
@@ -1486,7 +1586,11 @@
       row.appendChild(make("td", "", percent(item.result.effectiveRate)));
       row.appendChild(make("td", "", status(item.result)));
       if (showClawbacks) row.appendChild(make("td", "", money(item.result.clawback + item.result.adjust)));
-      if (showBalance) {
+      if (showAdvance) {
+        row.appendChild(make("td", "", money(item.result.recouped)));
+        row.appendChild(make("td", "", money(item.result.advanceLeft)));
+      }
+      if (showBalance || showAdvance) {
         row.appendChild(make("td", "", money(item.result.balance)));
         row.appendChild(make("td", "", money(item.result.payable)));
         row.appendChild(make("td", "", money(item.result.carry)));
@@ -1715,18 +1819,32 @@
     byId("run").hidden = !file;
     byId("run-clear").hidden = !file;
     if (!file) return;
-    var run = rows ? RevShare.periodRun(pageDeal, rows, options) : null;
+    var cumulative = byId("run-cumulative").checked;
+    var run = rows ? RevShare.periodRun(pageDeal, rows, Object.assign({}, options, { cumulative: cumulative })) : null;
     var message = "";
     if (run && run.error) message = "That column holds " + count.format(run.count) + " periods. At most " + RevShare.MAX_PERIODS + " are worked out in one run. Pick another column, or split the file.";
     showError(byId("run-error"), message);
     var ready = Boolean(run) && !run.error;
     byId("run-results").hidden = !ready;
+    byId("run-mode").hidden = !ready;
     if (!ready) {
       byId("run-note").textContent = rows ? "" : "Choose the column that holds the period of each row.";
       return;
     }
     state.runResult = run;
     var totals = run.totals;
+    var tiered = run.lines.filter(function (line) {
+      return line.tiered;
+    }).length;
+    var lent = run.advance;
+    var showAdvance = lent.partners > 0;
+    var ownId = Number(byId("run-id").value) !== -1;
+    state.runView = { showAdvance: showAdvance, ownId: ownId };
+    byId("run-mode").textContent = runModeText(run) + (tiered === 0 ? " No partner in this run is paid by tiers, so the two ways give the same payouts here." : "");
+    byId("run-recouped").textContent = money(lent.recouped);
+    byId("run-advance").textContent = money(lent.left);
+    byId("run-recouped-box").hidden = !showAdvance;
+    byId("run-advance-box").hidden = !showAdvance;
     byId("run-periods").textContent = count.format(run.periods.length);
     byId("run-partners").textContent = count.format(totals.partners);
     byId("run-payout").textContent = money(totals.payout);
@@ -1739,6 +1857,21 @@
     notes.push(run.order === "sorted" ? "The periods run in the order of their names." : "The periods run in the order they first appear in the file.");
     notes.push("Rows of the same partner in one period are added up. What a partner carries out of a period, held or negative, is the balance it brings into its next one. A balance in the file is used only in the first period a partner is paid in.");
     notes.push("Each period is worked out with the deal on the page and the rates above.");
+    if (ownId) {
+      var renamed = run.partners.filter(function (partner) {
+        return partner.names && partner.names.length > 0;
+      }).length;
+      notes.push(
+        "Partners are matched by the ID in the " + file.headers[Number(byId("run-id").value)] + " column, not by name. A row with a blank ID is matched by name." +
+          (renamed > 0 ? " " + plural(renamed, "partner") + (renamed === 1 ? " has" : " have") + " more than one name over the run and " + (renamed === 1 ? "keeps" : "keep") + " one history. The latest name is shown." : ""),
+      );
+    }
+    if (showAdvance) {
+      notes.push(
+        plural(lent.partners, "partner") + (lent.partners === 1 ? " brings" : " bring") + " " + money(lent.brought) + " of unrecouped advance into the run. " +
+          money(lent.recouped) + " is recouped over the run and " + money(lent.left) + " is still unrecouped after the last period. What is left after a period is the advance the partner brings into its next one, and an advance in the file is used only in the first period a partner is paid in.",
+      );
+    }
     var used = file.terms.map(function (term) {
       return file.headers[term.index];
     });
@@ -1776,10 +1909,24 @@
         body.appendChild(row);
       });
     }
+    // Columns for year-to-date tiers, advances, and partner IDs are added
+    // only when the run has them.
+    function head(id, titles) {
+      var row = byId(id);
+      row.textContent = "";
+      titles.forEach(function (title) {
+        var cell = make("th", "", title);
+        cell.scope = "col";
+        row.appendChild(cell);
+      });
+    }
+    var periodTitles = ["Period", "Partners", "Gross revenue", "Total payout", "Paid now", "Held balance carried forward", "Negative balance carried forward", "Running total payout", "Running total paid"];
+    if (showAdvance) periodTitles.push("Advance recouped this period", "Unrecouped advance balance");
+    head("run-period-head", periodTitles);
     fill(
       "run-period-rows",
-      run.periods.map(function (period) {
-        return [
+      run.periods.map(function (period, index) {
+        var cells = [
           period.name,
           count.format(period.partners),
           money(period.gross),
@@ -1790,13 +1937,20 @@
           money(period.runningPayout),
           money(period.runningPaid),
         ];
+        if (showAdvance) cells.push(money(lent.periods[index].recouped), money(lent.periods[index].left));
+        return cells;
       }),
     );
+    var lineTitles = ["Partner", "Period", "Gross revenue", "Payout", "Balance brought in", "Paid now", "Balance carried forward", "Running total payout", "Running total paid", "Status"];
+    if (ownId) lineTitles.splice(1, 0, "Partner ID");
+    if (run.cumulative) lineTitles.push("Net revenue, year to date, before and after", "Share worked out");
+    if (showAdvance) lineTitles.push("Advance recouped this period", "Unrecouped advance balance");
+    head("run-head", lineTitles);
     fill(
       "run-rows",
       run.lines.slice(0, PAGE).map(function (line) {
         var result = line.result;
-        return [
+        var cells = [
           line.partner,
           line.period,
           money(result.gross),
@@ -1808,6 +1962,10 @@
           money(line.runningPaid),
           status(result),
         ];
+        if (ownId) cells.splice(1, 0, line.id || "");
+        if (run.cumulative) cells.push(line.tiered ? money(result.position) + " to " + money(result.position + result.net) : "Flat rate", shareWork(result, money));
+        if (showAdvance) cells.push(money(result.recouped), money(result.advanceLeft));
+        return cells;
       }),
     );
     var left = run.lines.length - PAGE;
@@ -1815,12 +1973,36 @@
     byId("run-more").textContent = "The table shows the first " + PAGE + " lines. The download has all " + count.format(run.lines.length) + ".";
   }
 
+  // Which way tiers were applied in a run, in fixed words.
+  function runModeText(run) {
+    if (!run.cumulative) return "Tiers: each period on its own. Every period's tiers start again at zero.";
+    return "Tiers: year to date. A partner's tier position is cumulative across the " + plural(run.periods.length, "period") + " of this run, starting from zero in the first one. Each period's net revenue is paid at the rates its position reaches.";
+  }
+
   // Every partner's periods, one line per partner per period.
   function exportRun() {
     if (!state.runResult) return;
+    var run = state.runResult;
+    var view = state.runView || {};
+    var names = new Map();
+    run.partners.forEach(function (partner) {
+      if (partner.id !== undefined) names.set(partner.id, (partner.names || []).join("; "));
+    });
+    var exact = function (value) {
+      return plain.format(RevShare.tidyZero(value, 2));
+    };
     var rows = [["Partner", "Period", "Gross revenue", "Payout", "Balance brought in", "Paid now", "Balance to carry forward", "Running total payout", "Running total paid", "Status", "Rows added up"]];
-    state.runResult.lines.forEach(function (line) {
+    // Newer columns go last, and only when the run has what they hold, so a
+    // run with none of it is written as it always was.
+    if (run.cumulative) rows[0].push("Tier basis", "Net revenue before this period, year to date", "Net revenue after this period, year to date", "Share worked out");
+    if (view.showAdvance) rows[0].push("Advance brought in", "Advance recouped this period", "Unrecouped advance balance");
+    if (view.ownId) rows[0].push("Partner ID", "Earlier names");
+    run.lines.forEach(function (line) {
       var result = line.result;
+      var extra = [];
+      if (run.cumulative) extra.push("Year to date, cumulative across the run", line.tiered ? cents2(result.position) : "", line.tiered ? cents2(result.position + result.net) : "", shareWork(result, exact));
+      if (view.showAdvance) extra.push(cents2(result.advance), cents2(result.recouped), cents2(result.advanceLeft));
+      if (view.ownId) extra.push(line.id || "", line.id === undefined ? "" : names.get(line.id));
       rows.push([
         line.partner,
         line.period,
@@ -1833,7 +2015,7 @@
         cents2(line.runningPaid),
         status(result),
         line.count,
-      ]);
+      ].concat(extra));
     });
     saveCsv(rows, "period-run.csv");
   }
@@ -1969,7 +2151,7 @@
     if (previousRows) {
       var worked = RevShare.batch(pageDeal, previousRows, options);
       entries = worked.rows.map(function (item) {
-        return { partner: item.partner, gross: item.result.gross, payout: item.result.payout };
+        return { partner: item.partner, id: item.id, names: item.names, gross: item.result.gross, payout: item.result.payout };
       });
       skipped = worked.skippedRows;
       notes.push("Last period's payouts are worked out with the deal on the page, the same choice for rows of the same partner, and the rates above.");
@@ -1991,24 +2173,30 @@
       var partnerColumn = Number(byId("prev-partner").value);
       var revenueColumn = Number(byId("prev-revenue").value);
       var payoutColumn = Number(byId("prev-payout").value);
+      var idColumn = Number(byId("prev-id").value);
       previous.rows.forEach(function (row) {
         var gross = RevShare.parseAmount(row[revenueColumn]);
         var payout = RevShare.parseAmount(row[payoutColumn]);
         if (isNaN(gross) || isNaN(payout)) skipped++;
-        else entries.push({ partner: row[partnerColumn], gross: gross, payout: payout });
+        else entries.push({ partner: row[partnerColumn], id: idColumn === -1 ? undefined : row[idColumn], gross: gross, payout: payout });
       });
       notes.push("Last period's revenue and payout are read from the file as they are, in the reporting currency.");
     }
     var current = batch.rows.map(function (item) {
-      return { partner: item.partner, gross: item.result.gross, payout: item.result.payout };
+      return { partner: item.partner, id: item.id, names: item.names, gross: item.result.gross, payout: item.result.payout };
     });
     var periods = RevShare.comparePeriods(current, entries);
     state.periods = periods;
+    var withId = periods.rows.some(function (item) {
+      return item.id !== undefined;
+    });
+    periods.withId = withId;
+    if (withId) notes.push("A partner with an ID in both files is matched by the ID, so a renamed partner is in both periods under its latest name. A partner with an ID in only one of the files is matched by name.");
 
     if (skipped > 0) notes.push(plural(skipped, "row") + " of last period's file could not be used and " + (skipped === 1 ? "is" : "are") + " left out.");
     if (batch.skipped > 0) notes.push("Rows skipped this period are left out too, so a partner skipped above can show as dropped out.");
     var unnamed = periods.unnamed.current + periods.unnamed.previous;
-    if (unnamed > 0) notes.push(plural(unnamed, "row") + " with no partner name cannot be matched and " + (unnamed === 1 ? "is" : "are") + " left out.");
+    if (unnamed > 0) notes.push(plural(unnamed, "row") + " with no partner name" + (withId ? " and no ID" : "") + " cannot be matched and " + (unnamed === 1 ? "is" : "are") + " left out.");
     if (previous.truncated) notes.push("Only the first " + count.format(MAX_ROWS) + " rows of last period's file were read.");
     notes.push("A percent is shown only when last period's amount is above zero.");
     byId("previous-note").textContent = notes.join(" ");
@@ -2019,6 +2207,19 @@
     byId("period-gross").textContent = changeText(periods.totals.grossChange, periods.totals.grossPercent);
     byId("period-payout").textContent = changeText(periods.totals.payoutChange, periods.totals.payoutPercent);
 
+    var titles = ["Partner", "Status", "Gross revenue, last period", "Gross revenue, this period", "Gross revenue change", "Payout, last period", "Payout, this period", "Payout change"];
+    var withNames = periods.rows.some(function (item) {
+      return item.names !== undefined && item.names.length > 0;
+    });
+    if (withId) titles.splice(1, 0, "Partner ID");
+    if (withNames) titles.splice(2, 0, "Earlier names");
+    var headLine = byId("period-head");
+    headLine.textContent = "";
+    titles.forEach(function (title) {
+      var cell = make("th", "", title);
+      cell.scope = "col";
+      headLine.appendChild(cell);
+    });
     var body = byId("period-rows");
     body.textContent = "";
     function amount(value) {
@@ -2027,6 +2228,8 @@
     periods.rows.slice(0, PAGE).forEach(function (item) {
       var row = make("tr");
       row.appendChild(make("td", "", item.partner));
+      if (withId) row.appendChild(make("td", "", item.id || ""));
+      if (withNames) row.appendChild(make("td", "", namesText(item.names)));
       row.appendChild(make("td", "", PERIOD_STATUS[item.status]));
       row.appendChild(make("td", "", amount(item.previousGross)));
       row.appendChild(make("td", "", amount(item.gross)));
@@ -2040,6 +2243,8 @@
       var total = make("tr", "total");
       var totals = periods.totals;
       total.appendChild(make("td", "", "Total"));
+      if (withId) total.appendChild(make("td", "", ""));
+      if (withNames) total.appendChild(make("td", "", ""));
       total.appendChild(make("td", "", ""));
       total.appendChild(make("td", "", money(totals.previousGross)));
       total.appendChild(make("td", "", money(totals.gross)));
@@ -2074,6 +2279,9 @@
         "Payout change %",
       ],
     ];
+    // Partner IDs come last, and only when a file has them.
+    var withId = Boolean(state.periods.withId);
+    if (withId) rows[0].push("Partner ID", "Earlier names");
     state.periods.rows.forEach(function (item) {
       rows.push([
         item.partner,
@@ -2086,7 +2294,7 @@
         cell(item.payout),
         cell(item.payoutChange),
         cell(item.payoutPercent),
-      ]);
+      ].concat(withId ? [item.id || "", (item.names || []).join("; ")] : []));
     });
     var totals = state.periods.totals;
     rows.push([
@@ -2100,7 +2308,7 @@
       cell(totals.payout),
       cell(totals.payoutChange),
       cell(totals.payoutPercent),
-    ]);
+    ].concat(withId ? ["", ""] : []));
     saveCsv(rows, "period-comparison.csv");
   }
 
@@ -2131,6 +2339,12 @@
     // else. Each of its columns says it is an estimate.
     var forecast = state.forecast;
     if (forecast) header.push("Next period assumption", "Estimated next period gross revenue", "Estimated next period payout", "Estimated next period paid now", "Estimated next period balance to carry forward");
+    // Advances, then partner IDs, come after that, and only when the file
+    // has them, so a file with neither is written as it always was.
+    var showAdvance = state.batch.showAdvance;
+    var ownId = state.batch.ownId;
+    if (showAdvance) header.push("Advance brought in", "Recoupment %", "Advance recouped this period", "Unrecouped advance balance");
+    if (ownId) header.push("Partner ID", "Earlier names");
     var estimates = new Map();
     (forecast ? forecast.rows : []).forEach(function (entry) {
       estimates.set(entry.index, entry);
@@ -2181,6 +2395,8 @@
         if (estimate) line.push(basisText(estimate.basis), cents2(estimate.next.gross), cents2(estimate.next.payout), cents2(estimate.next.payable), cents2(estimate.next.carry));
         else line.push("No estimate", "", "", "", "");
       }
+      if (showAdvance) line.push(cents2(result.advance), result.advance > 0 ? percentCell(result.recoupRate) : "", cents2(result.recouped), cents2(result.advanceLeft));
+      if (ownId) line.push(item.id || "", (item.names || []).join("; "));
       rows.push(line);
     });
     saveCsv(rows, "partner-payouts.csv");
@@ -2198,6 +2414,8 @@
     balance: "Held balance brought in",
     withholding: "Withholding",
     hold: "Payment hold",
+    advance: "Unrecouped advance brought in",
+    recoup: "Recoupment rate",
   };
 
   // One statement as rows of words and numbers, for the page and the download.
@@ -2256,6 +2474,13 @@
         detail = "Lowers the payout from " + money(line.before) + " to " + money(line.after);
       } else if (line.kind === "payout") {
         label = "Payout for this period";
+      } else if (line.kind === "recoup") {
+        label = "Advance recouped this period";
+        detail = percent(line.rate) + " of the payout, and no more than the " + money(line.advance) + " of advance still unrecouped. It is not paid again, so " + money(line.after) + " of the payout is left";
+        if (line.amount === 0) detail = "Nothing is recouped from a payout that is not above zero, or at a rate of 0%. " + money(line.advance) + " of advance is still unrecouped";
+      } else if (line.kind === "advance") {
+        label = "Unrecouped advance balance";
+        detail = line.amount > 0 ? "What is left of the " + money(line.before) + " brought in. It is recouped from later payouts" : "The " + money(line.before) + " brought in is recouped in full";
       } else if (line.kind === "balance") {
         label = line.amount < 0 ? "Negative balance brought in" : "Held balance brought in";
         if (line.amount > 0) detail = "Owed from earlier periods";
@@ -2265,8 +2490,9 @@
         if (line.onHold) detail = "The payment is on hold in the file, so " + money(line.total) + " is carried forward";
         else if (line.isOwed) detail = "The total of " + money(line.total) + " is below zero, so nothing is paid";
         else if (line.isHeld) detail = money(line.total) + " is under the " + money(line.threshold) + " payout threshold, so it is held";
-        else if (item.result.balance > 0) detail = "The payout plus the held balance";
-        else if (item.result.balance < 0) detail = "The payout less the negative balance";
+        else if (item.result.balance > 0) detail = item.result.recouped > 0 ? "The payout less the recoupment, plus the held balance" : "The payout plus the held balance";
+        else if (item.result.balance < 0) detail = item.result.recouped > 0 ? "The payout less the recoupment and the negative balance" : "The payout less the negative balance";
+        else if (item.result.recouped > 0) detail = "The payout less what the advance recouped";
       } else if (line.kind === "withholding") {
         label = "Withholding";
         detail = percent(line.rate) + " of the amount due now, held back. Arithmetic only, not tax advice";
@@ -2281,15 +2507,27 @@
     var terms = parts.terms.map(function (term) {
       var value;
       if (term.name === "tiers") value = tiersText(term).replace(/^Tiers /, "");
-      else if (term.name === "rate" || term.name === "deductions" || term.name === "withholding") value = percent(term.value);
+      else if (term.name === "rate" || term.name === "deductions" || term.name === "withholding" || term.name === "recoup") value = percent(term.value);
       else if (term.name === "hold") value = "On hold";
       else if (term.value !== null && term.value < 0) value = "Negative balance of " + money(-term.value);
       else value = term.value === null || term.value === 0 ? "None" : money(term.value);
       var source = term.fromFile ? "From the file" : "From the page";
       if (term.name === "balance" && !term.fromFile) source = "Not in the file";
+      if (term.name === "advance" && !term.fromFile) source = "Carried from the period before";
+      if (term.name === "recoup" && !term.fromFile) source = "Not in the file, so all of the payout";
       return { label: TERM_NAMES[term.name], value: value, source: source };
     });
     return { lines: lines, terms: terms };
+  }
+
+  // What a statement says about who the partner is, when the file has a
+  // partner ID: the ID, and the names it had before the one shown.
+  function partnerLines(item) {
+    var lines = [];
+    if (item.id === undefined) return lines;
+    lines.push(["Partner ID", item.id]);
+    if (item.names.length > 0) lines.push(["Earlier names", item.names.join("; ")]);
+    return lines;
   }
 
   function headRow(titles) {
@@ -2316,6 +2554,9 @@
     var text = statementText(item);
     var sheet = make("div", "statement-sheet");
     sheet.appendChild(make("p", "statement-name", String(item.partner || "").trim() || "No name"));
+    partnerLines(item).forEach(function (line) {
+      sheet.appendChild(make("p", "statement-note", line[0] + ": " + line[1]));
+    });
     sheet.appendChild(make("p", "statement-note", STATEMENT_NOTE));
 
     var lines = make("table");
@@ -2411,6 +2652,9 @@
     var rows = [["Partner", "Section", "Line", "Detail", "Amount"]];
     state.batch.current.rows.forEach(function (item) {
       var text = statementText(item);
+      partnerLines(item).forEach(function (line) {
+        rows.push([item.partner, "Partner", line[0], line[1], ""]);
+      });
       text.lines.forEach(function (line) {
         rows.push([item.partner, "Statement", line.label, line.detail, cents2(line.amount)]);
       });
@@ -2473,6 +2717,9 @@
   byId("run-sample").addEventListener("click", function () {
     loadRun(window.RevShareSample.periods.text, window.RevShareSample.periods.name);
   });
+  byId("run-sample-terms").addEventListener("click", function () {
+    loadRun(window.RevShareSample.periodTerms.text, window.RevShareSample.periodTerms.name);
+  });
   byId("run-clear").addEventListener("click", clearRun);
   byId("export-run").addEventListener("click", exportRun);
   ["whatif-points", "whatif-boundary", "whatif-cap"].forEach(function (id) {
@@ -2506,9 +2753,9 @@
   byId("sample").addEventListener("click", function () {
     loadText(window.RevShareSample.text, window.RevShareSample.name);
   });
-  ["col-partner", "col-revenue", "row-mode", "prev-partner", "prev-revenue", "prev-payout", "ledger-partner", "ledger-amount", "ledger-note", "run-partner", "run-period", "run-revenue"]
+  ["col-partner", "col-revenue", "row-mode", "prev-partner", "prev-revenue", "prev-payout", "prev-id", "ledger-partner", "ledger-amount", "ledger-note", "ledger-id", "run-partner", "run-period", "run-revenue", "run-id", "run-cumulative"]
     .concat(
-      FILE_COLUMNS.concat([HOLD_COLUMN, ADJUST_COLUMN, CURRENCY_COLUMN, GROWTH_COLUMN, NEXT_COLUMN]).map(function (column) {
+      FILE_COLUMNS.concat(EXTRA_COLUMNS).map(function (column) {
         return column.id;
       }),
     )
