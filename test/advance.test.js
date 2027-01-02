@@ -321,7 +321,8 @@ test("the page picks the advance columns by plain headers, and reads its own dow
   assert.equal([...app.matchAll(/guess\(file\.headers, column\.patterns, column\.skip\)/g)].length, 3);
   assert.equal([...app.matchAll(/guess\(file\.headers, column\.patterns\)/g)].length, 0);
   assert.match(app, /if \(showAdvance\) header\.push\("Advance brought in", "Recoupment %", "Advance recouped this period", "Unrecouped advance balance"\);/);
-  assert.match(app, /if \(showAdvance\) line\.push\(cents2\(result\.advance\), result\.advance > 0 \? percentCell\(result\.recoupRate\) : "", cents2\(result\.recouped\), cents2\(result\.advanceLeft\)\);/);
+  // The balance and its percent are the partner's, after all of its rows. See the round trip tests below.
+  assert.match(app, /if \(showAdvance\) \{\n[^\n]*\n[^\n]*\n\s+var lent = RevShare\.advanceCells\(item\);\n\s+line\.push\(cents2\(lent\.brought\), lent\.rate === null \? "" : percentCell\(lent\.rate\), cents2\(lent\.recouped\), cents2\(lent\.left\)\);\n\s+\}/);
   assert.match(app, /if \(view\.showAdvance\) rows\[0\]\.push\("Advance brought in", "Recoupment %", "Advance recouped this period", "Unrecouped advance balance"\);/);
   // The periods file reads the two columns by their headers, like its other terms.
   assert.match(app, /file\.terms = FILE_COLUMNS\.concat\(\[HOLD_COLUMN, ADVANCE_COLUMN, RECOUP_COLUMN\]\)/);
@@ -470,4 +471,142 @@ test("each row its own payout: rows of one partner draw one advance down in file
   assert.deepEqual(current.rows.map((item) => [item.result.recouped, item.result.advanceLeft]), [[200, 800], [200, 600]]);
   const next = forecast(plain, two, {}, current, { growth: 0 });
   assert.deepEqual(next.rows.map((item) => [item.next.advance, item.next.recouped, item.next.advanceLeft]), [[600, 200, 400], [400, 200, 200]]);
+});
+
+// The advance cells of the payouts download, written and read back the way
+// the page does it: "Unrecouped advance balance" is picked as the advance
+// and "Recoupment %" as the recoupment percent.
+const { advanceCells } = require("../payout.js");
+const cents2 = (value) => (value < 0 ? -(Math.round(-value * 100) / 100) : Math.round(value * 100) / 100);
+const percentCell = (value) => (value > 0 && value < 1 ? value + "%" : value);
+
+function download(result) {
+  const lines = [["Partner", "Gross revenue", "Advance brought in", "Recoupment %", "Advance recouped this period", "Unrecouped advance balance", "Partner ID"]];
+  result.rows.forEach((item) => {
+    const lent = advanceCells(item);
+    lines.push([item.partner, cents2(item.result.gross), cents2(lent.brought), lent.rate === null ? "" : percentCell(lent.rate), cents2(lent.recouped), cents2(lent.left), item.id || ""]);
+  });
+  return serialize(lines);
+}
+
+function nextPeriod(text) {
+  const parsed = parse(text);
+  // Every row was skipped, so the download has a header and nothing else.
+  if (!parsed.ok) return [];
+  const at = (name) => parsed.headers.indexOf(name);
+  return parsed.rows.map((cells) => ({
+    partner: cells[at("Partner")],
+    id: cells[at("Partner ID")],
+    gross: parseAmount(cells[at("Gross revenue")]),
+    terms: { advance: cells[at("Unrecouped advance balance")], recoup: cells[at("Recoupment %")] },
+  }));
+}
+
+test("the payouts download carries each partner's final advance balance, so reading it back brings in exactly what is left", () => {
+  const rows = [
+    { partner: "Alder Row", gross: 4000, terms: { advance: "2000", recoup: "50" } },
+    { partner: "Alder Row", gross: 3000, terms: { advance: "", recoup: "" } },
+    { partner: "Beech Lane", gross: 2500, terms: { advance: "", recoup: "" } },
+  ];
+  const result = batch(flat, rows);
+  assert.deepEqual(result.problems, []);
+  assert.deepEqual([result.advance.brought, result.advance.recouped, result.advance.left], [2000, 997.5, 1002.5]);
+  // Each row still says what it recouped. The balance is the partner's, after all of its rows.
+  assert.deepEqual(result.rows.map((item) => [item.result.advanceLeft, item.advanceOut, item.recoupOut]), [[1430, 1002.5, 50], [1002.5, 1002.5, 50], [0, 0, null]]);
+  assert.deepEqual(result.rows.map(advanceCells), [
+    { brought: 2000, rate: 50, recouped: 570, left: 1002.5 },
+    { brought: 1430, rate: 50, recouped: 427.5, left: 1002.5 },
+    { brought: 0, rate: null, recouped: 0, left: 0 },
+  ]);
+  const file = download(result);
+  assert.deepEqual(file.split(/\r?\n/).slice(1, 4), ["Alder Row,4000,2000,50,570,1002.5,", "Alder Row,3000,1430,50,427.5,1002.5,", "Beech Lane,2500,0,,0,0,"]);
+  // Next period, each row its own payout and rows added up: $1,002.50 comes in, once.
+  const each = batch(flat, nextPeriod(file));
+  assert.deepEqual(each.problems, []);
+  assert.deepEqual([each.advance.partners, each.advance.brought], [1, 1002.5]);
+  assert.deepEqual(each.rows.map((item) => [item.result.advance, item.result.recoupRate]), [[1002.5, 50], [432.5, 50], [0, 100]]);
+  const added = batch(flat, nextPeriod(file), { combine: true });
+  assert.deepEqual(added.problems, []);
+  assert.deepEqual([added.advance.partners, added.advance.brought], [1, 1002.5]);
+  // The statement ends with the same balance on every row of the partner, and says what the row itself left.
+  const ends = result.rows.map((item) => statement(item).lines.find((line) => line.kind === "advance"));
+  assert.deepEqual(ends, [{ kind: "advance", amount: 1002.5, before: 2000, own: 1430 }, { kind: "advance", amount: 1002.5, before: 1430 }, undefined]);
+  // The page writes those cells, and the statement says when the balance is after later rows.
+  const app = read("app.js");
+  assert.match(app, /var lent = RevShare\.advanceCells\(item\);\n\s+line\.push\(cents2\(lent\.brought\), lent\.rate === null \? "" : percentCell\(lent\.rate\), cents2\(lent\.recouped\), cents2\(lent\.left\)\);/);
+  assert.match(app, /if \(line\.own !== undefined\) detail = "What is left after every row of this partner in the file\. This row left " \+ money\(line\.own\);/);
+  // Rows added up: one row for each partner, with its own balance, as before.
+  const summed = batch(flat, rows, { combine: true });
+  assert.deepEqual(summed.rows.map(advanceCells), [{ brought: 2000, rate: 50, recouped: 997.5, left: 1002.5 }, { brought: 0, rate: null, recouped: 0, left: 0 }]);
+  // A result from before these fields existed is written from what it has.
+  assert.deepEqual(advanceCells({ result: { advance: 500, recoupRate: 40, recouped: 100, advanceLeft: 400 } }), { brought: 500, rate: 40, recouped: 100, left: 400 });
+  assert.deepEqual(advanceCells({ result: {} }), { brought: 0, rate: null, recouped: 0, left: 0 });
+});
+
+test("a fuzz of made-up files: download, then load as the next period, brings forward exactly the balance left, in both modes", () => {
+  // A small seeded generator, so a failure can be run again.
+  let seed = 20270102;
+  const random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = (list) => list[Math.floor(random() * list.length)];
+  const names = ["Alder Row", "alder row ", "Beech Lane", "Cedar Works", "Dune & Sons", ""];
+  const ids = ["", "", "P-1", "P-2", "p-1"];
+  let withAdvance = 0;
+  let shared = 0;
+  for (let round = 0; round < 400; round++) {
+    const useIds = random() < 0.4;
+    const rows = [];
+    const count = 1 + Math.floor(random() * 8);
+    for (let index = 0; index < count; index++) {
+      const row = {
+        partner: pick(names),
+        gross: random() < 0.1 ? -Math.round(random() * 50000) / 100 : Math.round(random() * 1000000) / 100,
+        terms: {
+          advance: random() < 0.5 ? "" : String(Math.round(random() * 500000) / 100),
+          recoup: pick(["", "", "100", "50", "25", "33.3", "0", "0.5%"]),
+        },
+      };
+      if (useIds) row.id = pick(ids);
+      rows.push(row);
+    }
+    const deal = pick([flat, plain]);
+    [false, true].forEach((combine) => {
+      const result = batch(deal, rows, { combine });
+      const file = download(result);
+      // What each partner has left, to the cent, as the download says it.
+      const left = new Map();
+      const exact = new Map();
+      result.rows.forEach((item) => {
+        const named = item.id ? "i:" + item.id : item.partner.trim() === "" ? "" : "n:" + item.partner.trim().toLowerCase();
+        const key = named === "" ? Symbol("a row with no name and no ID") : named;
+        const balance = cents2(advanceCells(item).left);
+        if (left.has(key)) {
+          assert.equal(left.get(key), balance, `round ${round}: one balance for ${named}`);
+          shared++;
+        }
+        left.set(key, balance);
+        exact.set(key, item.advanceOut);
+      });
+      // Those balances add up to what the totals say is left.
+      const sum = [...exact.values()].reduce((all, balance) => all + balance, 0);
+      assert.ok(Math.abs(sum - result.advance.left) < 1e-6, `round ${round}: ${sum} is not ${result.advance.left}`);
+      const expected = [...left.values()].filter((balance) => balance > 0);
+      const total = expected.reduce((sum, balance) => sum + Math.round(balance * 100), 0) / 100;
+      if (expected.length > 0) withAdvance++;
+      [false, true].forEach((again) => {
+        const next = batch(deal, nextPeriod(file), { combine: again });
+        const label = `round ${round}, written with combine ${combine}, read with combine ${again}\n${file}`;
+        assert.deepEqual(next.problems, [], label);
+        assert.equal(next.advance.partners, expected.length, label);
+        assert.equal(cents2(next.advance.brought), total, label);
+      });
+    });
+  }
+  // The fuzz did reach what it is for.
+  assert.ok(withAdvance > 400, String(withAdvance));
+  assert.ok(shared > 200, String(shared));
 });

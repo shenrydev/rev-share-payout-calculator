@@ -1020,6 +1020,9 @@
     if (report.ambiguous > 0) {
       notes.push(plural(report.ambiguous, "line") + ", " + signedMoney(report.ambiguousTotal) + " in all, " + (report.ambiguous === 1 ? "has" : "have") + " no partner ID and a name that more than one partner ID has. Give " + (report.ambiguous === 1 ? "it" : "each") + " a partner ID.");
     }
+    if (report.mixed > 0) {
+      notes.push(plural(report.mixed, "line") + ", " + signedMoney(report.mixedTotal) + " in all, " + (report.mixed === 1 ? "has" : "have") + " no partner ID and a name that a partner with an ID and a partner without one both have. Give that partner an ID too, and " + (report.mixed === 1 ? "the line" : "each line") + " a partner ID.");
+    }
     if (report.skipped > 0) notes.push(plural(report.skipped, "line") + (report.skipped === 1 ? " names" : " name") + " a partner that was skipped in the partner file.");
     if (report.bad > 0) notes.push(plural(report.bad, "line") + " could not be read.");
     if (left > 0) notes.push("None of these changed a payout.");
@@ -2399,7 +2402,12 @@
         if (estimate) line.push(basisText(estimate.basis), cents2(estimate.next.gross), cents2(estimate.next.payout), cents2(estimate.next.payable), cents2(estimate.next.carry));
         else line.push("No estimate", "", "", "", "");
       }
-      if (showAdvance) line.push(cents2(result.advance), result.advance > 0 ? percentCell(result.recoupRate) : "", cents2(result.recouped), cents2(result.advanceLeft));
+      if (showAdvance) {
+        // The balance and its percent are the partner's, after all of its
+        // rows, so the file reads back with what is left, once.
+        var lent = RevShare.advanceCells(item);
+        line.push(cents2(lent.brought), lent.rate === null ? "" : percentCell(lent.rate), cents2(lent.recouped), cents2(lent.left));
+      }
       if (ownId) line.push(item.id || "", (item.names || []).join("; "));
       rows.push(line);
     });
@@ -2485,6 +2493,7 @@
       } else if (line.kind === "advance") {
         label = "Unrecouped advance balance";
         detail = line.amount > 0 ? "What is left of the " + money(line.before) + " brought in. It is recouped from later payouts" : "The " + money(line.before) + " brought in is recouped in full";
+        if (line.own !== undefined) detail = "What is left after every row of this partner in the file. This row left " + money(line.own);
       } else if (line.kind === "balance") {
         label = line.amount < 0 ? "Negative balance brought in" : "Held balance brought in";
         if (line.amount > 0) detail = "Owed from earlier periods";

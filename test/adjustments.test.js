@@ -310,3 +310,33 @@ test("a line with no ID whose name is on two partner IDs is not applied, and say
   const text = batchMarkdown({ deal: pageDeal, batch: result, fileName: "partners.csv", ledger: report }, format);
   assert.match(text, /2 lines applied to 2 payouts, \$10\.00 added and -\$25\.00 taken off, 1 line not applied/);
 });
+
+test("a name shared by a partner with an ID and a partner without one does not say which is meant", () => {
+  const { applyLedger, ledgerReport } = require("../payout.js");
+  const MIXED = "the name matches a partner with an ID and a partner without one, so give that partner an ID too and the line a partner ID";
+  const lines = (rows, entries) => applyLedger(rows, entries).lines.map((line) => [line.target, line.reason]);
+  // Whichever of the two is first in the file, the line is not applied.
+  assert.deepEqual(lines([{ partner: "Acme", id: "P1" }, { partner: "Acme", id: "" }], [{ partner: "Acme", amount: -300 }]), [[-1, MIXED]]);
+  assert.deepEqual(lines([{ partner: "Acme", id: "" }, { partner: " acme ", id: "P1" }], [{ partner: "ACME", amount: -300 }]), [[-1, MIXED]]);
+  assert.deepEqual(lines([{ partner: "Acme", id: "P1" }, { partner: "Acme" }], [{ partner: "Acme", amount: -300 }]), [[-1, MIXED]]);
+  // The rows are left as they were.
+  const rows = [{ partner: "Acme", id: "P1", gross: 100 }, { partner: "Acme", id: "", gross: 100 }];
+  const ledger = applyLedger(rows, [{ partner: "Acme", amount: -300 }, { partner: "Acme", id: "P1", amount: -20 }]);
+  assert.deepEqual(ledger.rows.map((row) => row.adjust), [-20, undefined]);
+  // A line with the ID still reaches the partner that has it.
+  assert.deepEqual(ledger.lines.map((line) => [line.target, line.reason]), [[-1, MIXED], [0, ""]]);
+  // An earlier name of a partner with an ID counts as one of its names.
+  assert.deepEqual(lines([{ partner: "Acme", id: "P1" }, { partner: "Acme Group", id: "P1" }, { partner: "Acme", id: "" }], [{ partner: "Acme", amount: 5 }, { partner: "Acme Group", amount: 5 }]), [[-1, MIXED], [0, ""]]);
+  // Two IDs and a partner without one: the reason for two IDs, as before.
+  assert.deepEqual(lines([{ partner: "Acme", id: "P1" }, { partner: "Acme", id: "P2" }, { partner: "Acme", id: "" }], [{ partner: "Acme", amount: 5 }]), [[-1, "the name matches more than one partner ID, so give the line a partner ID"]]);
+  // One partner only, with or without an ID, is found by its name, as before.
+  assert.deepEqual(lines([{ partner: "Acme", id: "" }, { partner: "Acme", id: "" }], [{ partner: "Acme", amount: 5 }]), [[0, ""]]);
+  assert.deepEqual(lines([{ partner: "Acme", id: "P1" }, { partner: "Acme", id: "P1" }, { partner: "Birch", id: "" }], [{ partner: "Acme", amount: 5 }, { partner: "Birch", amount: 5 }]), [[0, ""], [2, ""]]);
+  // The report counts the line as one that does not say which partner, and lists the reason.
+  const report = ledgerReport(ledger, batch(pageDeal, ledger.rows));
+  assert.deepEqual([report.applied, report.ambiguous, report.mixed, report.mixedTotal, report.unmatched, report.bad], [1, 0, 1, -300, 0, 0]);
+  assert.deepEqual(report.problems, [{ index: 0, partner: "Acme", amount: -300, reason: MIXED }]);
+  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "app.js"), "utf8");
+  assert.match(app, /if \(report\.mixed > 0\) \{\n\s+notes\.push\(plural\(report\.mixed, "line"\) \+ ", " \+ signedMoney\(report\.mixedTotal\) \+ " in all, "/);
+  assert.match(app, /no partner ID and a name that a partner with an ID and a partner without one both have\. Give that partner an ID too, and /);
+});

@@ -1021,6 +1021,11 @@
   //   A row with a partner ID also has id and names, the earlier names of
   //   that ID. A row whose file set an advance or a recoupment rate has
   //   advanceFromFile or recoupFromFile set to true.
+  //   advanceOut is the unrecouped advance the partner of the row takes to
+  //   the next period, and recoupOut the recoupment percent that goes with
+  //   it, or null for a partner with no advance. When rows are added up
+  //   they are the row's own result. When each row is its own payout they
+  //   are the same on every row of a partner: what its last row left.
   // When each row is its own payout, rows of one partner, by its ID or else
   // its name, share one advance: the first row that is paid brings in the
   // advance its cells state, and each later row brings in what the rows
@@ -1068,6 +1073,11 @@
     // advance after the rows so far, by its key. Rows of one partner draw
     // one advance down in the order of the file.
     var drawn = new Map();
+    // The recoupment percent that goes with it: the one the partner's last
+    // such row used.
+    var paces = new Map();
+    // The key of each row of out, for the balances set at the end.
+    var outKeys = [];
     var lent = { partners: 0, brought: 0, recouped: 0, recoupedPartners: 0, left: 0 };
     // The names each partner ID carries, in the order of the file.
     var trails = new Map();
@@ -1213,6 +1223,7 @@
       if (own.advanceFromFile) item.advanceFromFile = true;
       if (own.recoupFromFile) item.recoupFromFile = true;
       out.push(item);
+      outKeys.push(combine ? "" : key);
       if (key !== "" && own.recoupFromFile) recoups.set(key, own.recoup);
       if (later) {
         // The advance was counted on the partner's first row. Only what is
@@ -1223,7 +1234,10 @@
         lent.brought += result.advance;
         lent.left += result.advanceLeft;
       }
-      if (!combine && key !== "" && (later || result.advance > 0)) drawn.set(key, result.advanceLeft);
+      if (!combine && key !== "" && (later || result.advance > 0)) {
+        drawn.set(key, result.advanceLeft);
+        paces.set(key, result.recoupRate);
+      }
       if (result.recouped > 0) {
         lent.recouped += result.recouped;
         lent.recoupedPartners++;
@@ -1260,6 +1274,15 @@
       }
       payment.paid += result.paid;
     });
+    // What goes to the next period. When each row is its own payout, every
+    // row of a partner carries what the partner's last row left, and the
+    // percent that row used, also a row from before the advance came in.
+    out.forEach(function (item, place) {
+      var key = outKeys[place];
+      var together = key !== "" && drawn.has(key);
+      item.advanceOut = together ? drawn.get(key) : item.result.advanceLeft;
+      item.recoupOut = together ? paces.get(key) : item.result.advance > 0 ? item.result.recoupRate : null;
+    });
     return {
       rows: out,
       skipped: problems.length,
@@ -1270,6 +1293,27 @@
       repeated: repeated,
       combined: combine ? { rows: rows.length, partners: items.length } : null,
       advance: lent,
+    };
+  }
+
+  // The four advance cells of one row of the payouts download, as numbers.
+  // item: a row of batch. rate is null for a partner with no advance.
+  // brought and recouped are the row's own. left and rate are the partner's:
+  // what it has left after all of its rows, and the recoupment percent that
+  // goes with it. So a file that is read back brings in the balance once,
+  // whichever row is read first, and rows of one partner agree when they
+  // are added up.
+  function advanceCells(item) {
+    var result = item.result;
+    var number = function (value) {
+      return isNumber(value) ? value : 0;
+    };
+    var own = number(result.advance) > 0 && isNumber(result.recoupRate) ? result.recoupRate : null;
+    return {
+      brought: number(result.advance),
+      rate: item.recoupOut === undefined ? own : item.recoupOut,
+      recouped: number(result.recouped),
+      left: isNumber(item.advanceOut) ? item.advanceOut : number(result.advanceLeft),
     };
   }
 
@@ -1305,7 +1349,9 @@
   // an earlier name of a renamed partner still finds it. Either way the
   // amount is added to the first row of that partner. A name that is on
   // rows with two or more different partner IDs does not say which partner
-  // is meant, so an entry with that name and no ID is not applied.
+  // is meant, so an entry with that name and no ID is not applied. A row
+  // with that name and no ID is one more partner, so the same goes for a
+  // name that a partner with an ID and a partner without one both carry.
   // Returns { rows, lines }. lines has one item per entry, in order:
   //   { index, partner, amount, note, target, reason }
   // target is the row the amount was added to, or -1 when it was not added.
@@ -1313,11 +1359,14 @@
   var NO_SUCH_NAME = "no partner in the partner file has this name";
   var NO_SUCH_ID = "no partner in the partner file has this ID";
   var SEVERAL_IDS = "the name matches more than one partner ID, so give the line a partner ID";
+  var ID_AND_NONE = "the name matches a partner with an ID and a partner without one, so give that partner an ID too and the line a partner ID";
   function applyLedger(rows, entries) {
     var first = new Map();
     var byName = new Map();
     // The partner IDs each name is on. A name on two IDs is two partners.
     var idsOf = new Map();
+    // The names that a row with no ID carries. That is one more partner.
+    var noId = new Set();
     rows.forEach(function (row, index) {
       var key = matchKey(row);
       if (key !== "" && !first.has(key)) first.set(key, index);
@@ -1328,6 +1377,7 @@
         if (!idsOf.has(name)) idsOf.set(name, new Set());
         idsOf.get(name).add(rowId);
       }
+      if (name !== "" && rowId === "") noId.add(name);
     });
     var out = rows.map(function (row) {
       return Object.assign({}, row);
@@ -1343,6 +1393,7 @@
       else if (id !== "" && !first.has("i:" + id)) line.reason = NO_SUCH_ID;
       else if (id === "" && !byName.has(key)) line.reason = NO_SUCH_NAME;
       else if (id === "" && idsOf.has(key) && idsOf.get(key).size > 1) line.reason = SEVERAL_IDS;
+      else if (id === "" && idsOf.has(key) && noId.has(key)) line.reason = ID_AND_NONE;
       if (line.reason !== "") {
         if (!isNumber(line.amount) || Math.abs(line.amount) > MAX_MONEY) line.amount = 0;
         return line;
@@ -1381,7 +1432,7 @@
       byIndex.set(item.index, item);
     });
     var own = reportingCode(options);
-    var report = { lines: ledger.lines.length, applied: 0, partners: 0, added: 0, taken: 0, net: 0, unmatched: 0, unmatchedTotal: 0, ambiguous: 0, ambiguousTotal: 0, skipped: 0, bad: 0, problems: [] };
+    var report = { lines: ledger.lines.length, applied: 0, partners: 0, added: 0, taken: 0, net: 0, unmatched: 0, unmatchedTotal: 0, ambiguous: 0, ambiguousTotal: 0, mixed: 0, mixedTotal: 0, skipped: 0, bad: 0, problems: [] };
     ledger.lines.forEach(function (line) {
       if (line.target === -1) {
         if (line.reason === NO_SUCH_NAME || line.reason === NO_SUCH_ID) {
@@ -1390,6 +1441,9 @@
         } else if (line.reason === SEVERAL_IDS) {
           report.ambiguous++;
           report.ambiguousTotal += line.amount;
+        } else if (line.reason === ID_AND_NONE) {
+          report.mixed++;
+          report.mixedTotal += line.amount;
         } else report.bad++;
         report.problems.push({ index: line.index, partner: line.partner, amount: line.amount, reason: line.reason });
         return;
@@ -1596,7 +1650,13 @@
       lines.push({ kind: "paid", amount: afterWithholding(result.payable, result.withheld) });
     }
     lines.push({ kind: "carry", amount: result.carry });
-    if (lent > 0) lines.push({ kind: "advance", amount: result.advanceLeft, before: lent });
+    // The balance is the partner's, after all of its rows. When a later row
+    // of the partner recouped more, own is what this row left.
+    if (lent > 0) {
+      var last = { kind: "advance", amount: isNumber(row.advanceOut) ? row.advanceOut : result.advanceLeft, before: lent };
+      if (last.amount !== result.advanceLeft) last.own = result.advanceLeft;
+      lines.push(last);
+    }
 
     var terms = [
       flat
@@ -2338,6 +2398,7 @@
     MAX_NAMES: MAX_NAMES,
     applyLedger: applyLedger,
     ledgerReport: ledgerReport,
+    advanceCells: advanceCells,
     concentration: concentration,
     percentChange: percentChange,
     readGrowth: readGrowth,
